@@ -1,0 +1,23 @@
+kaki.southeastasia.cloudapp.azure.com {
+    handle /api/* {
+        reverse_proxy 127.0.0.1:3001
+    }
+    handle /ws* {
+        reverse_proxy 127.0.0.1:3001
+    }
+    handle /health {
+        reverse_proxy 127.0.0.1:3001
+    }
+    handle /rtc* {
+        reverse_proxy 127.0.0.1:7880
+    }
+    handle {
+        root * /home/azureuser/app/web/dist
+        try_files {path} /index.html
+        file_server
+    }
+}
+
+kaki.southeastasia.cloudapp.azure.com:8443 {
+    reverse_proxy 127.0.0.1:8083
+}
