@@ -119,7 +119,17 @@ describe('POST /api/practice', () => {
     expect(((await response.json()) as { error: string }).error).toBe('practice-access');
   });
 
-  it('rate-limits failed practice opens per address, never a refresh or a success', async () => {
+  it('counts each fresh practice open even when it succeeds', async () => {
+    const { port } = await appWith({ llmRequestsPerMinute: 2, maxPracticeMeetings: 5 });
+    expect((await post(port, '/api/practice')).status).toBe(200);
+    expect((await post(port, '/api/practice')).status).toBe(200);
+    const limited = await post(port, '/api/practice');
+    expect(limited.status).toBe(429);
+    const body = (await limited.json()) as { error: string };
+    expect(body.error).toBe('Too many practice rooms were opened from here. Try again in a minute.');
+  });
+
+  it('rate-limits fresh practice opens per address, never a refresh', async () => {
     const { port } = await appWith({ llmRequestsPerMinute: 2, maxPracticeMeetings: 1 });
     const first = await startPractice(port);
     // A refresh or second tab reuses the visitor's own room and never counts.
@@ -127,7 +137,6 @@ describe('POST /api/practice', () => {
       expect((await post(port, '/api/practice', undefined, first.cookie)).status).toBe(200);
     }
     // A fresh open while every room is full is a failed attempt and does count.
-    expect((await post(port, '/api/practice')).status).toBe(503);
     expect((await post(port, '/api/practice')).status).toBe(503);
     const limited = await post(port, '/api/practice');
     expect(limited.status).toBe(429);

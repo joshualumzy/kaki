@@ -11,6 +11,7 @@ import {
   parseSecretKey,
   type EncryptedSecret,
 } from '../workspace/secrets';
+import { SAMPLE_WORKSPACE_ID } from '../workspace/constants';
 
 /** Where a follow-up event lives now, without its password. */
 export interface CalendarBinding {
@@ -56,10 +57,25 @@ export interface TaskCalendarEventInput extends Omit<TaskCalendarEvent, 'syncedA
   syncedAt: string | null;
 }
 
+/** Where one follow-up event belongs, so its parent can be checked before it is saved. */
+export interface TaskCalendarParent {
+  meetingId: string | null;
+  workspaceId: string;
+}
+
+/** Save options: a parent seen before an external call must still exist when the result is saved. */
+export interface TaskCalendarSaveOptions {
+  /** True when the meeting/workspace existed before the call; defaults to true. */
+  parentWasPersisted?: boolean;
+}
+
 /** The follow-up event rows that workspace deletion must find. */
 export interface TaskCalendarEventStore {
   get(taskId: string): Promise<TaskCalendarEvent | undefined>;
-  save(event: TaskCalendarEventInput): Promise<void>;
+  /** True when the event's meeting row (when it has one) or workspace still exists. */
+  parentExists(input: TaskCalendarParent): Promise<boolean>;
+  /** Save the event only while its meeting/workspace exists; log and drop it otherwise. */
+  save(event: TaskCalendarEventInput, options?: TaskCalendarSaveOptions): Promise<void>;
   listForWorkspace(workspaceId: string): Promise<TaskCalendarEvent[]>;
   delete(taskId: string): Promise<void>;
   deleteForWorkspace(workspaceId: string): Promise<void>;
@@ -117,6 +133,12 @@ export function createTaskCalendarLifecycle({
       const uid = existing?.uid ?? taskCalendarUid(input.taskId);
       const fileId = existing?.fileId ?? input.taskId;
       const sequence = existing === undefined ? 0 : existing.sequence + 1;
+      // Remember whether the meeting/workspace was really persisted before the external call. A
+      // slow calendar write can finish after account deletion, and the save must then drop it.
+      const parentWasPersisted = await store.parentExists({
+        meetingId: input.meetingId,
+        workspaceId: input.workspaceId,
+      });
       let sealed: { binding: CalendarBinding; secret: EncryptedSecret | null };
       try {
         sealed = sealCalendarBinding(input.settings);
@@ -159,7 +181,7 @@ export function createTaskCalendarLifecycle({
           state: 'error',
           error: written.message,
           syncedAt: existing?.syncedAt ?? null,
-        });
+        }, { parentWasPersisted });
         throw new Error(written.message);
       }
       await store.save({
@@ -167,7 +189,7 @@ export function createTaskCalendarLifecycle({
         state: 'synced',
         error: null,
         syncedAt: new Date(now()).toISOString(),
-      });
+      }, { parentWasPersisted });
       return { uid, fileId, sequence };
     },
 
@@ -297,12 +319,42 @@ export function createPostgresTaskCalendarEventStore(pool: Pool): TaskCalendarEv
       const row = result.rows[0];
       return row === undefined ? undefined : fromRow(row);
     },
-    async save(event) {
-      await pool.query(
-        `insert into task_calendar_events
+    async parentExists({ meetingId, workspaceId }) {
+      if (meetingId !== null) {
+        const result = await pool.query<{ present: boolean }>(
+          'select exists(select 1 from meetings where id = $1) as present',
+          [meetingId],
+        );
+        return result.rows[0]?.present === true;
+      }
+      if (workspaceId === SAMPLE_WORKSPACE_ID) return true;
+      const result = await pool.query<{ present: boolean }>(
+        'select exists(select 1 from workspaces where id = $1) as present',
+        [workspaceId],
+      );
+      return result.rows[0]?.present === true;
+    },
+    async save(event, options = {}) {
+      // A parent that existed before the external call must still exist now. An ephemeral practice
+      // meeting has no meetings row, but its sample workspace always exists, so it may still save.
+      const parentWasPersisted = options.parentWasPersisted !== false;
+      const parentSource =
+        event.meetingId !== null
+          ? !parentWasPersisted && event.workspaceId === SAMPLE_WORKSPACE_ID
+            ? 'select 1 as present'
+            : 'select 1 as present from meetings where id = $2 for key share'
+          : event.workspaceId === SAMPLE_WORKSPACE_ID
+            ? 'select 1 as present'
+            : 'select 1 as present from workspaces where id = $3 for key share';
+      // The insert itself carries the existence check, and locks the parent row so a concurrent
+      // deletion either commits before this check or waits and deletes the row this insert adds.
+      const result = await pool.query(
+        `with parent as (${parentSource})
+         insert into task_calendar_events
            (task_id, meeting_id, workspace_id, uid, sequence, file_id, state, error, synced_at,
             title, description, start_text, duration_minutes, calendar, secret, iv, tag, key_id)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18)
+         select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18
+           from parent
          on conflict (task_id) do update set
            meeting_id = excluded.meeting_id,
            workspace_id = excluded.workspace_id,
@@ -324,6 +376,11 @@ export function createPostgresTaskCalendarEventStore(pool: Pool): TaskCalendarEv
            updated_at = now()`,
         saveValues(event),
       );
+      if ((result.rowCount ?? 0) === 0) {
+        console.warn(
+          `kaki action: dropped calendar event for task ${event.taskId}: its meeting or workspace no longer exists`,
+        );
+      }
     },
     async listForWorkspace(workspaceId) {
       const result = await pool.query<TaskCalendarRow>(
@@ -341,14 +398,49 @@ export function createPostgresTaskCalendarEventStore(pool: Pool): TaskCalendarEv
   };
 }
 
-export function createMemoryTaskCalendarEventStore(): TaskCalendarEventStore {
+export interface MemoryTaskCalendarEventStoreOptions {
+  /**
+   * Whether the event's parent still exists. `allowEphemeral` is true when the parent was never
+   * persisted (a cookie-only practice meeting), which may still save into the sample workspace.
+   * Absent keeps the old memory-only behaviour and accepts every save.
+   */
+  parentExists?: (
+    input: TaskCalendarParent,
+    options: { allowEphemeral: boolean },
+  ) => boolean | Promise<boolean>;
+}
+
+export function createMemoryTaskCalendarEventStore({
+  parentExists,
+}: MemoryTaskCalendarEventStoreOptions = {}): TaskCalendarEventStore {
   const rows = new Map<string, TaskCalendarEvent>();
+  async function parentStillExists(
+    input: TaskCalendarParent,
+    allowEphemeral: boolean,
+  ): Promise<boolean> {
+    if (parentExists === undefined) return true;
+    return parentExists(input, { allowEphemeral });
+  }
   return {
     async get(taskId) {
       const row = rows.get(taskId);
       return row === undefined ? undefined : { ...row };
     },
-    async save(event) {
+    async parentExists(input) {
+      return parentStillExists(input, false);
+    },
+    async save(event, options = {}) {
+      const parentWasPersisted = options.parentWasPersisted !== false;
+      const keep = await parentStillExists(
+        { meetingId: event.meetingId, workspaceId: event.workspaceId },
+        !parentWasPersisted,
+      );
+      if (!keep) {
+        console.warn(
+          `kaki action: dropped calendar event for task ${event.taskId}: its meeting or workspace no longer exists`,
+        );
+        return;
+      }
       rows.set(event.taskId, { ...event });
     },
     async listForWorkspace(workspaceId) {

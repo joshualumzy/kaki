@@ -579,6 +579,48 @@ export function assertLlmEnv(
   return slots;
 }
 
+/** Wrap a main client with its backup, so one failure moves the whole call to the backup model. */
+function withFallback(
+  primary: ReturnType<typeof createOpenAiLlm>,
+  fallback: ReturnType<typeof createOpenAiLlm>,
+  primaryModel: string,
+  fallbackModel: string,
+): LlmClient {
+  return {
+    async complete(messages, options) {
+      try {
+        return await primary.complete(messages, options);
+      } catch (error) {
+        if (options?.signal?.aborted === true) throw error;
+        console.warn(fallbackWarning(primaryModel, error, fallbackModel));
+        return await fallback.complete(messages, options);
+      }
+    },
+    ...(fallback.stream === undefined ? {} : {
+      fallbackStream(messages: ChatMessage[], options?: CompleteOptions): AsyncIterable<string> {
+        return fallback.stream!(messages, options);
+      },
+    }),
+    async *stream(messages, options) {
+      if (primary.stream === undefined) {
+        if (fallback.stream !== undefined) yield* fallback.stream(messages, options);
+        return;
+      }
+      let yieldedAny = false;
+      try {
+        for await (const chunk of primary.stream(messages, options)) {
+          yieldedAny = true;
+          yield chunk;
+        }
+      } catch (error) {
+        if (yieldedAny || options?.signal?.aborted === true || fallback.stream === undefined) throw error;
+        console.warn(fallbackWarning(primaryModel, error, fallbackModel));
+        yield* fallback.stream(messages, options);
+      }
+    },
+  };
+}
+
 /**
  * Build the shared client from KAKI_LLM_MAIN and KAKI_LLM_BACKUP. The backup is used automatically
  * when the main provider fails. Returns undefined when the main provider's key is absent, so a
@@ -615,47 +657,14 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | un
     reasoningControl: backupSettings.reasoningControl,
   });
 
-  return {
-    async complete(messages, options) {
-      try {
-        return await primary.complete(messages, options);
-      } catch (error) {
-        if (options?.signal?.aborted === true) throw error;
-        console.warn(fallbackWarning(primarySettings.model, error, backupSettings.model));
-        return await fallback.complete(messages, options);
-      }
-    },
-    ...(fallback.stream === undefined ? {} : {
-      fallbackStream(messages: ChatMessage[], options?: CompleteOptions): AsyncIterable<string> {
-        return fallback.stream!(messages, options);
-      },
-    }),
-    async *stream(messages, options) {
-      if (primary.stream === undefined) {
-        if (fallback.stream !== undefined) yield* fallback.stream(messages, options);
-        return;
-      }
-      let yieldedAny = false;
-      try {
-        for await (const chunk of primary.stream(messages, options)) {
-          yieldedAny = true;
-          yield chunk;
-        }
-      } catch (error) {
-        if (yieldedAny || options?.signal?.aborted === true || fallback.stream === undefined) throw error;
-        console.warn(fallbackWarning(primarySettings.model, error, backupSettings.model));
-        yield* fallback.stream(messages, options);
-      }
-    },
-  };
+  return withFallback(primary, fallback, primarySettings.model, backupSettings.model);
 }
 
-/** The default model for the background notetaker when KAKI_NOTETAKER_LLM_MODEL is unset. */
-export const DEFAULT_NOTETAKER_MODEL = 'qwen3.6:35b';
-
 /**
- * The notetaker's client: KAKI_NOTETAKER_LLM_MODEL on the main provider, with its own timeout.
- * It returns undefined when the main provider has no key, so a caller can run without notes.
+ * The notetaker's client: the main provider with its own timeout, and the backup provider when the
+ * main one fails. A missing main key returns undefined, so a caller can run without notes.
+ * The notetaker model defaults to the main provider's own model; KAKI_NOTETAKER_LLM_MODEL
+ * overrides it for the main provider only, while the backup uses its provider's own model.
  */
 export function notetakerLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
   rejectOldLlmEnv(env);
@@ -668,13 +677,27 @@ export function notetakerLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmCl
   );
   const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
   const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
-  return createOpenAiLlm({
+  const model = env.KAKI_NOTETAKER_LLM_MODEL?.trim() || main.model;
+  const primary = createOpenAiLlm({
     baseUrl: main.baseUrl,
     apiKey: main.apiKey,
-    model: env.KAKI_NOTETAKER_LLM_MODEL?.trim() || DEFAULT_NOTETAKER_MODEL,
+    model,
     timeoutMs,
     firstChunkMs,
     idleMs,
     reasoningControl: main.reasoningControl,
   });
+  if (slots.backup === 'none') return primary;
+  if ((env[llmProviderKeyName(slots.backup)] ?? '').trim() === '') return primary;
+  const backup = providerSettings(slots.backup, env);
+  const fallback = createOpenAiLlm({
+    baseUrl: backup.baseUrl,
+    apiKey: backup.apiKey,
+    model: backup.model,
+    timeoutMs,
+    firstChunkMs,
+    idleMs,
+    reasoningControl: backup.reasoningControl,
+  });
+  return withFallback(primary, fallback, model, backup.model);
 }

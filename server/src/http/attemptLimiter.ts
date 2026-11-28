@@ -1,7 +1,9 @@
-/** A per-key failure counter that resets after its window. */
+/** A per-key attempt counter that resets after its window. */
 export interface AttemptLimiter {
   /** True once the key has used every attempt in the current window. */
   isLimited(key: string): boolean;
+  /** Count one attempt for the key, whether it succeeded or failed. */
+  recordAttempt(key: string): void;
   /** Count one wrong attempt for the key. */
   recordFailure(key: string): void;
   /** Forget the key's failures, for example after it finally got the answer right. */
@@ -40,6 +42,17 @@ export function createAttemptLimiter({
     }
   }
 
+  function record(key: string): void {
+    const at = now();
+    prune(at);
+    const window = windows.get(key);
+    if (window === undefined || window.resetAt <= at) {
+      windows.set(key, { count: 1, resetAt: at + windowMs });
+      return;
+    }
+    window.count += 1;
+  }
+
   return {
     isLimited(key) {
       const at = now();
@@ -51,15 +64,11 @@ export function createAttemptLimiter({
       }
       return window.count >= limit;
     },
+    recordAttempt(key) {
+      record(key);
+    },
     recordFailure(key) {
-      const at = now();
-      prune(at);
-      const window = windows.get(key);
-      if (window === undefined || window.resetAt <= at) {
-        windows.set(key, { count: 1, resetAt: at + windowMs });
-        return;
-      }
-      window.count += 1;
+      record(key);
     },
     clear(key) {
       windows.delete(key);

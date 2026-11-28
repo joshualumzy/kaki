@@ -454,7 +454,18 @@ export async function createApp({
       ? undefined
       : createMemoryAccountDataDeletion({ auth: auth.store, meetings, tools: workspaceTools }));
   const taskCalendarEvents =
-    taskCalendarEventsOption ?? createMemoryTaskCalendarEventStore();
+    taskCalendarEventsOption ??
+    createMemoryTaskCalendarEventStore({
+      parentExists: async ({ meetingId, workspaceId }, { allowEphemeral }) => {
+        if (meetingId !== null) {
+          if ((await meetings.get(meetingId)) !== undefined) return true;
+          // A cookie-only practice has no meetings row but always lives in the sample workspace.
+          return allowEphemeral && workspaceId === SAMPLE_WORKSPACE_ID;
+        }
+        if (workspaceId === SAMPLE_WORKSPACE_ID) return true;
+        return auth === undefined || (await auth.store.getWorkspace(workspaceId)) !== undefined;
+      },
+    });
   const taskCalendar = createTaskCalendarLifecycle({
     store: taskCalendarEvents,
     ...(actionTools.fetchImpl === undefined ? {} : { fetchImpl: actionTools.fetchImpl }),
@@ -513,6 +524,8 @@ export async function createApp({
   // Every meeting answers the same route table under its own id.
   const meetingRoutes = buildMeetingRouteTable({ devRoutes });
   const guestJoinAttempts = createAttemptLimiter({ limit: 20, windowMs: 60_000 });
+  // Wrong meeting-code guesses keep their own budget, so a good join can never reset it.
+  const meetingCodeLookupAttempts = createAttemptLimiter({ limit: 20, windowMs: 60_000 });
   // Paid work: one bucket per endpoint, keyed by both the account and the address that asked.
   const llmRequestLimit = Number.isFinite(llmRequestsPerMinute) && llmRequestsPerMinute > 0 ? llmRequestsPerMinute : 10;
   const tellKakiAttempts = createAttemptLimiter({ limit: llmRequestLimit, windowMs: 60_000 });
@@ -730,6 +743,7 @@ export async function createApp({
     meetingCalendar,
     taskCalendar,
     guestJoinAttempts,
+    meetingCodeLookupAttempts,
     tellKakiAttempts,
     agendaFromCalendarAttempts,
     calendarReadAttempts,
@@ -875,6 +889,7 @@ export async function createApp({
         console.error('kaki server: the meetings store failed to stop', error),
       );
       guestJoinAttempts.clearAll();
+      meetingCodeLookupAttempts.clearAll();
       tellKakiAttempts.clearAll();
       agendaFromCalendarAttempts.clearAll();
       calendarReadAttempts.clearAll();

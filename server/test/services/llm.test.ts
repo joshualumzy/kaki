@@ -294,9 +294,51 @@ describe('notetakerLlmFromEnv', () => {
     return bodies[0]!;
   }
 
-  it('uses the default qwen model unless a notetaker model is set', async () => {
+  it('uses the main provider\'s own default model unless a notetaker model is set', async () => {
     expect(await modelUsed(shared)).toBe('qwen3.6:35b');
     expect(await modelUsed({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toBe('notes-model');
+    expect(await modelUsed({ KAKI_LLM_MAIN: 'deepseek', FEIFEI_DEEPSEEK_API_KEY: 'd' })).toBe(
+      'deepseek-flash',
+    );
+    expect(
+      await modelUsed({
+        KAKI_LLM_MAIN: 'deepseek',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        KAKI_NOTETAKER_LLM_MODEL: 'notes-model',
+      }),
+    ).toBe('notes-model');
+  });
+
+  it('takes the provider\'s own configured model as its default', async () => {
+    expect(await modelUsed({ ...shared, SOCLAAS_LLM_MODEL: 'soclaas-chat' })).toBe('soclaas-chat');
+    expect(
+      await modelUsed({
+        KAKI_LLM_MAIN: 'deepseek',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        DEEPSEEK_LLM_MODEL: 'deepseek-chat',
+      }),
+    ).toBe('deepseek-chat');
+  });
+
+  it('falls back to the backup provider with its own model, never the main override', async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', async (url: unknown, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body));
+      const failed = String(url).includes('soclaas');
+      return failed
+        ? new Response('primary is down', { status: 500 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+    try {
+      await notetakerLlmFromEnv({
+        ...shared,
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        KAKI_NOTETAKER_LLM_MODEL: 'notes-model',
+      })!.complete([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(bodies.map((body) => body.model)).toEqual(['notes-model', 'deepseek-flash']);
   });
 
   it('still needs the main provider key, and is off without it', () => {

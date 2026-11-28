@@ -351,8 +351,6 @@ export async function handleMeetingJoin(call: RouteCall): Promise<void> {
   }
 
   const cookie = await auth.createGuestSession(id, name);
-  // A successful join is not a wrong attempt: forget any earlier refused ones from this address.
-  limiter?.clear(key);
   response.setHeader('set-cookie', cookie);
   sendJson(response, 200, { ok: true, name });
 }
@@ -365,7 +363,9 @@ export async function handleMeetingByCode(call: RouteCall): Promise<void> {
     sendJson(response, 404, { error: 'meeting-not-found' });
     return;
   }
-  const limiter = context.guestJoinAttempts;
+  // Wrong-code guesses have their own budget: a successful guest join neither counts against it
+  // nor clears it, so nobody can alternate a good join with guesses to guess forever.
+  const limiter = context.meetingCodeLookupAttempts;
   const key = clientAddress(request);
   if (limiter?.isLimited(key) === true) {
     sendJson(response, 429, { error: 'Too many attempts from this address. Wait a minute and try again.' });
@@ -386,8 +386,6 @@ export async function handleMeetingByCode(call: RouteCall): Promise<void> {
     });
     return;
   }
-  // The code was right: forget earlier wrong ones from this address.
-  limiter?.clear(key);
   sendJson(response, 200, { id });
 }
 

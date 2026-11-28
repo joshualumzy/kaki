@@ -440,6 +440,25 @@ describe('meetings API', () => {
     expect(((await limited.json()) as { error: string }).error).toMatch(/Too many attempts/);
   });
 
+  it('does not let a good guest join reset the wrong-code budget', async () => {
+    const { base, store } = await buildApp();
+    const ada = await signIn(store, 'Ada');
+    const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
+    const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
+
+    for (let attempt = 0; attempt < 19; attempt += 1) {
+      expect((await request(base, `/api/meetings/by-code/WRNG${String(attempt).padStart(2, '0')}`)).status).toBe(404);
+    }
+    expect(
+      (await request(base, `/api/meetings/${meeting.id}/join`, {
+        method: 'POST',
+        body: { name: 'Guest' },
+      })).status,
+    ).toBe(200);
+    expect((await request(base, '/api/meetings/by-code/WRNG19')).status).toBe(404);
+    expect((await request(base, '/api/meetings/by-code/WRNG20')).status).toBe(429);
+  });
+
   it('gives every real meeting its own code even when a practice code is pinned', async () => {
     const previous = process.env.KAKI_MEETING_CODE;
     process.env.KAKI_MEETING_CODE = 'PINNED';

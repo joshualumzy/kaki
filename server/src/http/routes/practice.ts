@@ -70,13 +70,15 @@ export async function handlePractice(call: RouteCall): Promise<void> {
 
   // Only opening a fresh room counts, one bucket per address: a refresh or second tab that reuses
   // the visitor's own practice never does, but a loop that clears its cookie and asks again is
-  // refused plainly instead of keeping every practice room occupied.
+  // refused plainly instead of keeping every practice room occupied. A successful fresh open is an
+  // attempt too, and nothing here ever clears the budget, so successes cannot buy unlimited rooms.
   const limiter = context.practiceAttempts;
   const address = `address:${clientAddress(request)}`;
   if (limiter?.isLimited(address) === true) {
     sendJson(response, 429, { error: PRACTICE_RATE_LIMIT_MESSAGE });
     return;
   }
+  limiter?.recordAttempt(address);
 
   let meetingId: string;
   try {
@@ -91,19 +93,15 @@ export async function handlePractice(call: RouteCall): Promise<void> {
     response.setHeader('set-cookie', practiceCookie(meetingId, capability));
   } catch (error) {
     if (error instanceof PracticeFullError) {
-      limiter?.recordFailure(address);
       sendJson(response, 503, { error: 'practice-full', message: error.message });
       return;
     }
     if (error instanceof MeetingBusyError) {
-      limiter?.recordFailure(address);
       sendJson(response, 503, { error: 'busy', message: error.message });
       return;
     }
     throw error;
   }
-  // Opening a room is a success, not a refused attempt: forget earlier failures from this address.
-  limiter?.clear(address);
   sendJson(response, 200, {
     meetingId,
     workspaceId: SAMPLE_WORKSPACE_ID,

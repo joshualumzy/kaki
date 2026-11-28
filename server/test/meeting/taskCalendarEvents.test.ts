@@ -66,6 +66,31 @@ describe('follow-up calendar lifecycle', () => {
     expect(String(puts[1]?.[1]?.body)).not.toContain('METHOD:');
   });
 
+  it('drops a late save when its meeting was deleted during the calendar write', async () => {
+    let meetingExists = true;
+    const store = createMemoryTaskCalendarEventStore({
+      parentExists: ({ meetingId }) => (meetingId === null ? true : meetingExists),
+    });
+    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+      if (init?.method === 'PUT') meetingExists = false;
+      return new Response('', { status: init?.method === 'PUT' ? 201 : 405 });
+    });
+    const lifecycle = createTaskCalendarLifecycle({ store, fetchImpl });
+
+    await lifecycle.run({
+      taskId: 'task-late',
+      meetingId: 'meeting-1',
+      workspaceId: 'workspace-1',
+      title: 'Follow up after deletion',
+      notes: '',
+      start: '2026-11-13 10:00',
+      durationMinutes: 30,
+      settings,
+    });
+
+    expect(await store.get('task-late')).toBeUndefined();
+  });
+
   it('cancels a workspace follow-up and removes its binding', async () => {
     const store = createMemoryTaskCalendarEventStore();
     const fetchImpl = calendarFetch();

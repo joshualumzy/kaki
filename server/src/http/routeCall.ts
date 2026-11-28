@@ -77,6 +77,8 @@ export interface RequestContext {
   taskCalendar?: TaskCalendarLifecycle;
   /** Guest-join attempts per client address, owned by the app. */
   guestJoinAttempts?: AttemptLimiter;
+  /** Wrong meeting-code guesses per client address; only time clears it, never a good join. */
+  meetingCodeLookupAttempts?: AttemptLimiter;
   /** Paid model requests for Tell Kaki, per account and address, owned by the app. */
   tellKakiAttempts?: AttemptLimiter;
   /** Paid calendar reads for agenda import, per account and address, owned by the app. */
