@@ -204,7 +204,7 @@ describe('generated integration settings', () => {
   const keys = [
     'GITEA_URL', 'GITEA_TOKEN', 'GITEA_ORG', 'GITEA_REPO',
     'MATTERMOST_URL', 'MATTERMOST_TOKEN', 'MATTERMOST_TEAM', 'MATTERMOST_CHANNEL',
-    'MAILPIT_URL', 'MAILPIT_SMTP_HOST', 'MAILPIT_SMTP_PORT',
+    'MAILPIT_URL', 'MAILPIT_SMTP_HOST', 'MAILPIT_SMTP_PORT', 'EMAIL_FROM',
     'WIKI_URL', 'WIKI_ADMIN_EMAIL', 'WIKI_ADMIN_PASSWORD', 'CALDAV_URL',
   ];
   const cleanEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({
@@ -239,6 +239,26 @@ describe('generated integration settings', () => {
     const generated = tempEnv('GITEA_TOKEN=from-generated\n');
     const out = run('wire_generated_env "$@"; [ -z "$GITEA_TOKEN" ] && echo "root-wins"', [root, generated], cleanEnv());
     expect(out).toContain('root-wins');
+  });
+
+  it('exports EMAIL_FROM from docker/.env unless the shell or the root .env set it', () => {
+    const root = tempEnv('EMAIL_FROM=\n');
+    const generated = tempEnv('EMAIL_FROM=kaki@generated.example\n');
+    const out = run([
+      'wire_generated_env "$@"',
+      '[ "$EMAIL_FROM" = kaki@generated.example ] && echo "email-exported"',
+    ].join('; '), [root, generated], cleanEnv());
+    expect(out).toContain('email-exported');
+  });
+
+  it('leaves EMAIL_FROM alone when the shell already sets it', () => {
+    const root = tempEnv('');
+    const generated = tempEnv('EMAIL_FROM=kaki@generated.example\n');
+    const out = run([
+      'wire_generated_env "$@"',
+      '[ "$EMAIL_FROM" = from-shell ] && echo "shell-won"',
+    ].join('; '), [root, generated], cleanEnv({ EMAIL_FROM: 'from-shell' }));
+    expect(out).toContain('shell-won');
   });
 });
 

@@ -9,7 +9,7 @@ const DOCKER_DIR = path.join(REPO_ROOT, 'docker');
 export const COMPOSE_FILE = path.join(DOCKER_DIR, 'docker-compose.yml');
 const ENV_FILE = path.join(DOCKER_DIR, '.env');
 
-const RAW_DEFAULTS = {
+export const RAW_DEFAULTS = {
   SCENARIO: 'kopitiam',
   POSTGRES_HOST: '127.0.0.1',
   POSTGRES_PORT: '5433',
@@ -32,10 +32,13 @@ const RAW_DEFAULTS = {
   MATTERMOST_ADMIN_EMAIL: 'wei.ling@nanyangkopitiam.example',
   MATTERMOST_PASSWORD: 'demo',
   MATTERMOST_TEAM: 'kopitiam',
+  MATTERMOST_CHANNEL: 'kopitiam-launch',
   MATTERMOST_TOKEN: '',
   MAILPIT_URL: 'http://127.0.0.1:8084',
   MAILPIT_SMTP_HOST: '127.0.0.1',
   MAILPIT_SMTP_PORT: '1025',
+  EMAIL_FROM: 'kaki@nanyangkopitiam.example',
+  CALDAV_URL: 'http://127.0.0.1:5232',
 } as const;
 
 type EnvKey = keyof typeof RAW_DEFAULTS;

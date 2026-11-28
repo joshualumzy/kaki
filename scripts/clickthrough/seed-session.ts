@@ -7,9 +7,10 @@ import { SESSION_TTL_MS } from '../../server/src/auth/cookie';
 import { hashToken } from '../../server/src/auth/password';
 import { createPostgresAuthStore } from '../../server/src/auth/postgres';
 import { ensureAuthSchema } from '../../server/src/auth/schema';
+import { loadEnv } from '../../docker/seed/env';
 
 const [name, email] = process.argv.slice(2);
-const url = process.env.POSTGRES_URL?.trim();
+const url = process.env.POSTGRES_URL?.trim() || loadEnv().POSTGRES_URL;
 if (!name || !email || !url) {
   console.error('Usage: POSTGRES_URL=... npx tsx scripts/clickthrough/seed-session.ts <name> <email>');
   process.exit(1);

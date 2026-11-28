@@ -85,7 +85,7 @@ wire_generated_env() { # preferred-env generated-env
   for key in POSTGRES_URL \
              GITEA_URL GITEA_TOKEN GITEA_ORG GITEA_REPO \
              MATTERMOST_URL MATTERMOST_TOKEN MATTERMOST_TEAM MATTERMOST_CHANNEL \
-             MAILPIT_URL MAILPIT_SMTP_HOST MAILPIT_SMTP_PORT \
+             MAILPIT_URL MAILPIT_SMTP_HOST MAILPIT_SMTP_PORT EMAIL_FROM \
              WIKI_URL WIKI_ADMIN_EMAIL WIKI_ADMIN_PASSWORD CALDAV_URL; do
     [ -n "${!key:-}" ] && continue
     [ -n "$(env_value "$preferred" "$key")" ] && continue

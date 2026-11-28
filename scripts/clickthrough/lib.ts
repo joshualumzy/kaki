@@ -238,7 +238,7 @@ export function seed(name: string, email: string): Seeded {
     'bash',
     [
       '-c',
-      'set -a; . ./.env; set +a; npx tsx scripts/clickthrough/seed-session.ts "$SEED_NAME" "$SEED_EMAIL"',
+      'npx tsx scripts/clickthrough/seed-session.ts "$SEED_NAME" "$SEED_EMAIL"',
     ],
     {
       cwd: ROOT,
