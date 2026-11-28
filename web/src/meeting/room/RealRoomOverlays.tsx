@@ -80,7 +80,16 @@ export function RealWaitingOverlay({
   const attempt = useRef<object | null>(null);
   const retryTimer = useRef<number | undefined>(undefined);
   const wakeRetry = useRef<(() => void) | null>(null);
-  const waiting = room?.meetingState?.waitingForOwner === true;
+  const meetingState = room?.meetingState;
+  const waiting = meetingState?.waitingForOwner === true;
+  // The meeting has definitely left the lobby: it started (here or in another tab) or ended.
+  // waitingForOwner alone is not enough: it is also false while the server phase is 'starting'
+  // (during our own attempt) and while meetingState is briefly undefined on a socket reconnect.
+  const leftTheLobby =
+    meetingState !== undefined &&
+    (meetingState.started === true ||
+      meetingState.phase === 'running' ||
+      meetingState.phase === 'ended');
   const isHost = room?.isHost === true;
 
   function stopRetry(): void {
@@ -119,11 +128,11 @@ export function RealWaitingOverlay({
   }, []);
 
   useEffect(() => {
-    if (waiting) return;
-    // The meeting started from elsewhere (another tab): drop any retry and stop saying "Starting…".
+    if (!leftTheLobby) return;
+    // The meeting started from elsewhere (another tab) or ended: drop any retry and stop saying "Starting…".
     stopRetry();
     if (mounted.current) setStarting(false);
-  }, [waiting]);
+  }, [leftTheLobby]);
 
   async function start(): Promise<void> {
     if (starting) return;

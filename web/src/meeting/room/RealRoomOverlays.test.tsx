@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   isHost: false,
+  stateMissing: false,
   endedWhileAway: undefined as string | undefined,
   meetingState: {
     meetingId: 'mtg-1',
@@ -27,7 +28,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('./realRoom', () => ({
   useRealRoom: () => ({
-    meetingState: mocks.meetingState,
+    meetingState: mocks.stateMissing ? undefined : mocks.meetingState,
     send: mocks.send,
     role: 'chef',
     isHost: mocks.isHost,
@@ -45,9 +46,11 @@ beforeEach(() => {
   info.get.mockResolvedValue({ historyWorkspaceId: null });
   mocks.send.mockReset();
   mocks.isHost = false;
+  mocks.stateMissing = false;
   mocks.meetingState.offTheRecord = null;
   mocks.meetingState.notesPaused = null;
   mocks.meetingState.cue = null;
+  mocks.meetingState.started = false;
   mocks.meetingState.waitingForOwner = true;
   mocks.meetingState.ownerName = 'Ada';
   mocks.meetingState.phase = 'lobby';
@@ -293,6 +296,69 @@ describe('real meeting start retries', () => {
     unmount();
     await advance(30_000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps retrying when the server phase is briefly starting, then back in the lobby', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(stillGettingReady())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ started: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    mocks.meetingState.phase = 'starting';
+    mocks.meetingState.waitingForOwner = false;
+    rerender(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    mocks.meetingState.phase = 'lobby';
+    mocks.meetingState.waitingForOwner = true;
+    rerender(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps retrying when the meeting state briefly drops out on a reconnect', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(stillGettingReady())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ started: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    mocks.stateMissing = true;
+    rerender(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    mocks.stateMissing = false;
+    rerender(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('stops retrying once the meeting has started elsewhere', async () => {
+    const fetchMock = vi.fn(async () => stillGettingReady());
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    mocks.meetingState.phase = 'running';
+    mocks.meetingState.started = true;
+    mocks.meetingState.waitingForOwner = false;
+    rerender(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(30_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
