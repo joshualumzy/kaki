@@ -35,19 +35,28 @@ steps) to `.live-logs/clickthrough/<journey>/`.
 | d | Practice meeting at `/practice`: join, start, check that it is speech only, speak, leave, return. |
 | e | Wrong turns: refresh in the room, back button, unknown or ended meeting links, guest and other-workspace pages. |
 | f | Wingman in the sample workspace: what I missed, and workspace records for the owner and for a guest (meeting-only). |
-| g | Ending a meeting and publishing its minutes card. |
+| g | Ending a meeting, then reading its minutes on the meeting history page (and publishing them where the workspace allows). |
 | h | Several people speaking and the People list, including after a refresh. |
 | i | The owner leaves and rejoins while a guest stays; ending and the minutes. |
 | j | Two meetings at once in separate workspaces stay apart. |
 | k | Every way in: the front-page links and team meeting button, a right and a wrong meeting code, old addresses, and an audit that every in-app link points to a page the app serves. |
 | l | Recovery: a guest's network drops in a team meeting and in a practice meeting, and the room and captions come back; a denied microphone explains how to allow it in the browser's site settings. |
 
-Run one against a stack started in sign-in mode with drafts only:
+Run them against a local stack started in sign-in mode, with drafts only and the test speech recogniser on
+(the robots "speak" through it). `KAKI_SECRET_KEY` and the Google keys come from `.env` or Infisical as usual;
+the rest are local-only values:
 
 ```
-KAKI_AUTH=1 ... KAKI_DRAFT_ONLY=1 npm run live:up     # the ... are the sign-in keys in docs/practice-meeting.md
-npx tsx scripts/clickthrough/journey-a.ts
+KAKI_AUTH=1 KAKI_DRAFT_ONLY=1 KAKI_FAKE_STT=1 \
+KAKI_BIND=127.0.0.1 KAKI_PUBLIC_URL=http://localhost:5173 \
+LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret \
+KAKI_SERVICE_TOKEN=$(openssl rand -hex 24) npm start
+for j in a b c d e f g h i j k l; do npx tsx scripts/clickthrough/journey-$j.ts; done
 ```
+
+- `KAKI_BIND=127.0.0.1`: sign-in mode refuses a network-wide bind over plain http.
+- `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`: the local LiveKit runs in `--dev` mode with `devkey` / `secret`; sign-in mode will not fall back to them silently.
+- Restart the stack between full runs: meetings a failed journey leaves open count toward the meeting caps.
 
 The journeys expect the web app at http://localhost:5173.
 

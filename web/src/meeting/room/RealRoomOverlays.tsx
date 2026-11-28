@@ -11,6 +11,12 @@ const MINUTES_WAIT_MS = 60_000;
 
 const COULD_NOT_START = "Couldn't start the meeting. Try again.";
 
+/** How long a start keeps trying while Kaki says it is still getting ready. */
+const START_RETRY_WINDOW_MS = 20_000;
+
+/** How long to wait between start attempts while Kaki gets ready. */
+const START_RETRY_DELAY_MS = 2_000;
+
 /** The loud, plain-words notices a real meeting shows above the stage. */
 export function RealRoomBanners() {
   const room = useRealRoom();
@@ -70,32 +76,95 @@ export function RealWaitingOverlay({
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
   const autoAttempted = useRef(false);
+  const mounted = useRef(true);
+  const attempt = useRef<object | null>(null);
+  const retryTimer = useRef<number | undefined>(undefined);
+  const wakeRetry = useRef<(() => void) | null>(null);
   const waiting = room?.meetingState?.waitingForOwner === true;
   const isHost = room?.isHost === true;
 
+  function stopRetry(): void {
+    attempt.current = null;
+    if (retryTimer.current !== undefined) {
+      window.clearTimeout(retryTimer.current);
+      retryTimer.current = undefined;
+    }
+    const wake = wakeRetry.current;
+    wakeRetry.current = null;
+    wake?.();
+  }
+
+  function waitBeforeRetry(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        if (wakeRetry.current === finish) wakeRetry.current = null;
+        resolve();
+      };
+      wakeRetry.current = finish;
+      retryTimer.current = window.setTimeout(() => {
+        retryTimer.current = undefined;
+        finish();
+      }, ms);
+    });
+  }
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      // StrictMode runs setup, cleanup, then setup again; the second setup must be allowed to try.
+      autoAttempted.current = false;
+      stopRetry();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (waiting) return;
+    // The meeting started from elsewhere (another tab): drop any retry and stop saying "Starting…".
+    stopRetry();
+    if (mounted.current) setStarting(false);
+  }, [waiting]);
+
   async function start(): Promise<void> {
     if (starting) return;
+    stopRetry();
+    const mine = {};
+    attempt.current = mine;
+    const isMine = (): boolean => attempt.current === mine;
     setStarting(true);
     setProblem(undefined);
+    const deadline = Date.now() + START_RETRY_WINDOW_MS;
     try {
-      const response = await fetchWithTimeout(
-        meetingApiPath(meetingId, '/api/meeting/start'),
-        { method: 'POST' },
-        15_000,
-      );
-      const body = (await response.json().catch(() => ({}))) as {
-        error?: unknown;
-        message?: unknown;
-        started?: unknown;
-      };
-      if (!response.ok || body.started !== true) {
+      for (;;) {
+        const response = await fetchWithTimeout(
+          meetingApiPath(meetingId, '/api/meeting/start'),
+          { method: 'POST' },
+          15_000,
+        );
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: unknown;
+          message?: unknown;
+          started?: unknown;
+          retryable?: unknown;
+        };
+        if (response.ok && body.started === true) return;
+        if (!isMine()) return;
+        // Kaki is still getting ready: keep the button on "Starting…" and try again shortly.
+        if (!response.ok && body.retryable === true && Date.now() < deadline) {
+          await waitBeforeRetry(Math.min(START_RETRY_DELAY_MS, deadline - Date.now()));
+          if (!isMine()) return;
+          continue;
+        }
+        if (!isMine()) return;
         setProblem(plainServerText(body.message) ?? plainServerText(body.error) ?? COULD_NOT_START);
+        return;
       }
     } catch (error) {
       console.error('kaki web: starting the meeting failed', error);
-      setProblem(COULD_NOT_START);
+      if (isMine() && mounted.current) setProblem(COULD_NOT_START);
     } finally {
-      setStarting(false);
+      if (isMine() && mounted.current) setStarting(false);
+      if (isMine()) attempt.current = null;
     }
   }
 

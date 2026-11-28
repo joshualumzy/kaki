@@ -53,20 +53,46 @@ async function main(): Promise<void> {
       run.pass(`Owner ended the meeting (${await run.shot(page, 'ended')}).`);
     });
 
-    await step(run, page, 'minutes card', async () => {
-      // The minutes task is assigned to this owner, so it appears in their "Needs you now" card,
-      // not in the team action board that `.kd-task-card` renders.
-      const card = page.locator('[id^="task-"]', { hasText: /Publish meeting minutes/i }).first();
-      const shown = await card.waitFor({ timeout: 90_000 }).then(() => true).catch(() => false);
-      const shot = await run.shot(page, 'after-end-cards');
-      if (!shown) {
-        run.finding('DEAD-END', '/m/:id/room after End', `no meeting-minutes card on the ended screen: "${(await bodyText(page)).slice(0, 300)}"`, shot);
+    let minutesOnHistory = false;
+    await step(run, page, 'minutes on the history page', async () => {
+      // The ended room's panel points at the meeting's history page, where the minutes are read and
+      // (in a workspace that allows it) published.
+      const link = page.getByRole('link', { name: 'See the meeting minutes' });
+      const linkShown = await link.waitFor({ timeout: 90_000 }).then(() => true).catch(() => false);
+      const endedShot = await run.shot(page, 'after-end');
+      if (!linkShown) {
+        run.finding('DEAD-END', '/m/:id/room after End', `the ended screen has no "See the meeting minutes" link: "${(await bodyText(page)).slice(0, 300)}"`, endedShot);
         return;
       }
-      run.pass(`A meeting-minutes card is shown: "${(await card.innerText()).replace(/\s+/g, ' ').slice(0, 120)}" (${shot}).`);
-      const approve = card.getByRole('button', { name: /Approve/ }).first();
-      if (!(await approve.waitFor({ timeout: 60_000 }).then(() => true).catch(() => false))) {
-        run.finding('DEAD-END', 'minutes card', 'card has no Approve button', await run.shot(page, 'no-approve'));
+      await link.click();
+      await page.waitForURL(/\/workspaces\/[^/]+\/meetings\/[^/]+/, { timeout: 20_000 });
+      await page.getByRole('heading', { name: `Minutes ${suffix}` }).waitFor({ timeout: 30_000 });
+      minutesOnHistory = true;
+      const end = Date.now() + 90_000;
+      let body = '';
+      while (Date.now() < end) {
+        body = await page.locator('main').innerText().catch(() => '');
+        if (/updated order by Friday/.test(body)) break;
+        await page.waitForTimeout(2_000);
+      }
+      const shot = await run.shot(page, 'minutes-history');
+      if (/updated order by Friday/.test(body)) {
+        run.pass(`The ended meeting's minutes are on its history page (${shot}).`);
+      } else {
+        run.finding('ERROR', 'meeting history minutes', `the minutes page never showed the spoken line: "${body.replace(/\s+/g, ' ').slice(0, 240)}"`, shot);
+      }
+    });
+
+    await step(run, page, 'publish the minutes', async () => {
+      if (!minutesOnHistory) return;
+      const approve = page.getByRole('button', { name: /Approve & publish|Retry publishing/ }).first();
+      const shown = await approve.waitFor({ timeout: 30_000 }).then(() => true).catch(() => false);
+      if (!shown) {
+        // The sample workspace is read-only on purpose, so its history page offers no publish button
+        // even though its wiki is connected. Say so in the report rather than report a dead end.
+        run.note(
+          'The sample workspace is read-only, so its history page offers no "Approve & publish"; the minutes were read but publishing could not be exercised.',
+        );
         return;
       }
       await approve.click();
@@ -74,12 +100,12 @@ async function main(): Promise<void> {
       let answer = '';
       while (Date.now() < end) {
         const text = await bodyText(page);
-        const m = /[^.]*(draft-only|published|posted|nothing was sent|not sent|sent)[^.]*/i.exec(text);
+        const m = /[^.]*(?:Published to the team wiki|Publishing the minutes|Could not publish|No wiki is connected|draft-only|nothing was sent|not sent)[^.]*/i.exec(text);
         if (m !== null) { answer = m[0].trim(); break; }
         await page.waitForTimeout(2_000);
       }
       const after = await run.shot(page, 'after-approve');
-      if (answer === '') run.finding('DEAD-END', 'minutes approve', 'after Approve nothing says published or draft-only', after);
+      if (answer === '') run.finding('DEAD-END', 'minutes approve', 'after Approve & publish nothing says published or failed', after);
       else run.pass(`Approving answered: "${answer.slice(0, 160)}" (${after}).`);
     });
   } finally {

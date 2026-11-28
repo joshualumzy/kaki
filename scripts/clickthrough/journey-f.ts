@@ -1,4 +1,4 @@
-import type { Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import {
   createMeeting,
   enterOwnRoom,
@@ -26,19 +26,39 @@ async function step(run: Run, page: Page, where: string, action: () => Promise<v
   }
 }
 
+const MISSED = 'What did I miss?';
+const RECORDS = 'What do our workspace records say about the supplier delivery window?';
+
+/** The seat's private Wingman panel; its root class is unique, unlike the "Wingman" aria labels. */
+function wingman(page: Page): Locator {
+  return page.locator('.kd-wingman');
+}
+
+/** The answer card for one question: the server names the asker and time on its trigger line. */
+function answerNote(page: Page, question: string): Locator {
+  return wingman(page)
+    .locator('.kd-wingman-note[data-kind="answer"]')
+    .filter({ hasText: question })
+    .first();
+}
+
 async function ask(page: Page, question: string): Promise<void> {
-  const panel = page.getByLabel('Wingman');
+  const panel = wingman(page);
   const box = panel.getByLabel('Ask Kaki about this meeting');
   await box.fill(question);
   await panel.getByRole('button', { name: 'Ask', exact: true }).click();
-  await panel.getByText(`You asked: ${question}`).waitFor({ timeout: 90_000 }).catch(async (error) => {
+  const note = answerNote(page, question);
+  await note.waitFor({ timeout: 90_000 }).catch(async (error) => {
     const text = (await panel.innerText().catch(() => '')).replace(/\s+/g, ' ');
     throw new Error(`${error instanceof Error ? error.message : String(error)}; panel said: ${text.slice(0, 400)}`);
   });
+  // A long answer is clamped behind More, which also hides its facts and source line.
+  const more = note.getByRole('button', { name: 'More', exact: true });
+  if (await more.isVisible().catch(() => false)) await more.click();
 }
 
-async function noteText(page: Page): Promise<string> {
-  return (await page.getByLabel('Wingman').locator('.kd-wingman-note').last().innerText()).replace(/\s+/g, ' ');
+async function noteText(page: Page, question: string): Promise<string> {
+  return (await answerNote(page, question).innerText()).replace(/\s+/g, ' ');
 }
 
 async function main(): Promise<void> {
@@ -74,9 +94,9 @@ async function main(): Promise<void> {
     });
 
     await step(run, page, 'owner asks what they missed', async () => {
-      await ask(page, 'What did I miss?');
-      const text = await noteText(page);
-      const sources = await page.getByLabel('Wingman').locator('.kd-wingman-sources').last().innerText().catch(() => '');
+      await ask(page, MISSED);
+      const text = await noteText(page, MISSED);
+      const sources = await answerNote(page, MISSED).locator('.kd-wingman-sources').innerText().catch(() => '');
       const shot = await run.shot(page, 'owner-wingman-answer');
       if (sources.trim() === '') {
         run.finding(
@@ -91,8 +111,8 @@ async function main(): Promise<void> {
     });
 
     await step(run, page, 'owner asks about workspace records', async () => {
-      await ask(page, 'What do our workspace records say about the supplier delivery window?');
-      const text = await noteText(page);
+      await ask(page, RECORDS);
+      const text = await noteText(page, RECORDS);
       const shot = await run.shot(page, 'owner-wingman-records');
       if (/couldn't read this meeting/i.test(text)) {
         run.finding('ERROR', '/m/:id/room Wingman (owner)', `the workspace question failed: "${text.slice(0, 220)}"`, shot);
@@ -111,18 +131,13 @@ async function main(): Promise<void> {
     });
 
     await step(run, guest.page, 'guest asks what they missed', async () => {
-      await ask(guest.page, 'What did I miss?');
-      const text = await noteText(guest.page);
-      const sources = await guest.page
-        .getByLabel('Wingman')
-        .locator('.kd-wingman-sources')
-        .last()
-        .innerText()
-        .catch(() => '');
+      await ask(guest.page, MISSED);
+      const text = await noteText(guest.page, MISSED);
+      const sources = await answerNote(guest.page, MISSED).locator('.kd-wingman-sources').innerText().catch(() => '');
       const shot = await run.shot(guest.page, 'guest-wingman-answer');
       const combined = `${text} ${sources}`;
       const leaked = /wiki|gitea|mattermost|mailpit|calendar/i.test(combined);
-      const facts = await guest.page.getByLabel('Wingman').locator('.kd-wingman-facts').count();
+      const facts = await wingman(guest.page).locator('.kd-wingman-facts').count();
       if (leaked || facts > 0) {
         run.finding(
           'ERROR',
@@ -136,14 +151,9 @@ async function main(): Promise<void> {
     });
 
     await step(run, guest.page, 'guest asks about workspace records', async () => {
-      await ask(guest.page, 'What do our workspace records say about the supplier delivery window?');
-      const text = await noteText(guest.page);
-      const sources = await guest.page
-        .getByLabel('Wingman')
-        .locator('.kd-wingman-sources')
-        .last()
-        .innerText()
-        .catch(() => '');
+      await ask(guest.page, RECORDS);
+      const text = await noteText(guest.page, RECORDS);
+      const sources = await answerNote(guest.page, RECORDS).locator('.kd-wingman-sources').innerText().catch(() => '');
       const shot = await run.shot(guest.page, 'guest-wingman-records');
       if (/wiki|gitea|mattermost|mailpit|calendar/i.test(`${text} ${sources}`)) {
         run.finding('ERROR', '/m/:id/room Wingman (guest)', `a guest's workspace question leaked a record source: "${text.slice(0, 240)}"`, shot);

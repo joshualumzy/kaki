@@ -86,7 +86,8 @@ async function main(): Promise<void> {
         await p.getByText(title).first().waitFor({ timeout: 30_000 });
         const list = await bodyText(p);
         await p.getByRole('link', { name: 'Open', exact: true }).first().click();
-        await p.getByRole('heading', { name: title }).waitFor({ timeout: 20_000 });
+        // The minutes body repeats the title as "<title> — Meeting Minutes"; only the page h1 is exact.
+        await p.getByRole('heading', { name: title, exact: true }).waitFor({ timeout: 20_000 });
         let body = '';
         const end = Date.now() + 90_000;
         while (Date.now() < end) {

@@ -17,16 +17,19 @@ import {
 
 const JOURNEY = 'k';
 
-/** Every page the web app serves; anything else redirects to the front page. */
+/** Every page the web app serves (see web/src/App.tsx); anything else shows the not-found page. */
 const LIVE_ROUTES = [
   /^\/$/,
   /^\/practice$/,
   /^\/signin$/,
   /^\/new$/,
+  /^\/join-workspace\/[^/]+$/,
   /^\/workspaces\/[^/]+$/,
   /^\/workspaces\/[^/]+\/meetings\/[^/]+$/,
   /^\/m\/[^/]+$/,
   /^\/m\/[^/]+\/room$/,
+  /^\/privacy$/,
+  /^\/terms$/,
 ];
 const REMOVED_ROUTES = ['/join', '/meeting', '/login', '/setup'];
 
@@ -166,10 +169,25 @@ async function main(): Promise<void> {
     await step(run, page, 'old addresses', async () => {
       for (const old of REMOVED_ROUTES) {
         await page.goto(BASE + old + '?code=ABC123');
-        await page.getByRole('link', { name: 'Sign in' }).waitFor({ timeout: 15_000 });
-        const path = new URL(page.url()).pathname;
-        if (path !== '/') run.finding('DEAD-END', old, `stayed on ${path} instead of going to /`);
-        else run.pass(`${old} redirects to the front page.`);
+        const notFound = page.getByRole('heading', { name: 'Page not found' });
+        if (!(await notFound.waitFor({ timeout: 15_000 }).then(() => true).catch(() => false))) {
+          const path = new URL(page.url()).pathname;
+          run.finding('DEAD-END', old, `stayed on ${path} without the "Page not found" heading`);
+          continue;
+        }
+        const forward = page.getByRole('link', { name: 'Go to Kaki' });
+        if (!(await forward.isVisible().catch(() => false))) {
+          run.finding('DEAD-END', old, 'the not-found page has no "Go to Kaki" link');
+          continue;
+        }
+        const href = await forward.getAttribute('href');
+        if (href !== '/') {
+          run.finding('DEAD-END', old, `"Go to Kaki" points at ${String(href)} instead of /`);
+          continue;
+        }
+        await forward.click();
+        await page.waitForURL((url) => url.pathname === '/', { timeout: 10_000 });
+        run.pass(`${old} shows the not-found page whose "Go to Kaki" link opens the front page.`);
       }
     });
 

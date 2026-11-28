@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -187,6 +187,112 @@ describe('real meeting notices', () => {
     mocks.meetingState.waitingForOwner = false;
     const { container } = render(<RealWaitingOverlay meetingId="mtg-1" />);
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe('real meeting start retries', () => {
+  const STILL_GETTING_READY = 'Kaki is still getting ready for this meeting. Try again in a few seconds.';
+
+  function stillGettingReady(): Response {
+    return new Response(JSON.stringify({ error: STILL_GETTING_READY, retryable: true }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  beforeEach(() => {
+    mocks.isHost = true;
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function advance(ms: number): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('retries a retryable 503 twice, then starts with no error shown', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(stillGettingReady())
+      .mockResolvedValueOnce(stillGettingReady())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ started: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Starting…' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await advance(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await advance(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start the meeting' })).toBeTruthy();
+
+    await advance(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows the plain error and Try again once the retry deadline passes', async () => {
+    const fetchMock = vi.fn(async () => stillGettingReady());
+    vi.stubGlobal('fetch', fetchMock);
+    render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await advance(25_000);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(screen.getByRole('alert').textContent).toBe(STILL_GETTING_READY);
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+
+    const callsAtDeadline = fetchMock.mock.calls.length;
+    await advance(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(callsAtDeadline);
+  });
+
+  it('shows a non-retryable error at once and does not retry', async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: 'The server cannot open this meeting.' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert').textContent).toBe('The server cannot open this meeting.');
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+
+    await advance(20_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops retrying when the room unmounts', async () => {
+    const fetchMock = vi.fn(async () => stillGettingReady());
+    vi.stubGlobal('fetch', fetchMock);
+    const { unmount } = render(<RealWaitingOverlay meetingId="mtg-1" autoStart />);
+
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    unmount();
+    await advance(30_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

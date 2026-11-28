@@ -361,7 +361,20 @@ export async function closeBrowser(browser: Browser): Promise<void> {
   await browser.close();
 }
 
-/** Create a meeting on /new and return its link; leaves the page on the created-meeting card. */
+/** The meeting id from a `/m/<id>` link, or a clear failure when the link has none. */
+function meetingIdFromLink(link: string): string {
+  const url = new URL(link, BASE);
+  const [, route, rawMeetingId] = url.pathname.split('/');
+  if (route !== 'm' || rawMeetingId === undefined || rawMeetingId === '') {
+    throw new Error(`created meeting link ${url.toString()} has no meeting id`);
+  }
+  return decodeURIComponent(rawMeetingId);
+}
+
+/**
+ * Create a meeting on /new and return its `/m/<id>` link. A start-now meeting opens its owner's
+ * room (`/m/<id>/room?start=1`), which begins the meeting; a scheduled one stays on the ready card.
+ */
 export async function createMeeting(
   page: Page,
   title: string,
@@ -383,23 +396,27 @@ export async function createMeeting(
   }
   await page.locator('#new-meeting-title').waitFor({ state: 'visible', timeout: 15_000 });
   await page.locator('#new-meeting-title').fill(title);
+  let meetingLink: string;
   if (options.scheduleAt !== undefined) {
     await page.locator('input[type="date"]').fill(options.scheduleAt.date);
     await page.locator('input[type="time"]').fill(options.scheduleAt.time);
     await page.getByRole('button', { name: 'Schedule for later' }).click();
+    await page.getByText('The meeting is ready').waitFor({ timeout: 20_000 });
+    const link = await page.locator('.product-invite-link a').first().getAttribute('href');
+    if (link === null) throw new Error('created meeting has no link');
+    meetingLink = new URL(link, BASE).toString();
   } else {
     await page.getByRole('button', { name: 'Start now' }).click();
+    // Start now skips the ready card and opens the owner's room, which starts the meeting.
+    await page.waitForURL(/\/m\/[^/]+\/room/, { timeout: 20_000 });
+    const [, , rawMeetingId] = new URL(page.url()).pathname.split('/');
+    if (rawMeetingId === undefined || rawMeetingId === '') {
+      throw new Error(`started meeting ${page.url()} has no meeting id`);
+    }
+    meetingLink = new URL(`/m/${rawMeetingId}`, BASE).toString();
   }
-  await page.getByText('The meeting is ready').waitFor({ timeout: 20_000 });
-  const link = await page.locator('.product-invite-link a').first().getAttribute('href');
-  if (link === null) throw new Error('created meeting has no link');
-  const url = new URL(link, BASE);
-  const [, route, rawMeetingId] = url.pathname.split('/');
-  if (route !== 'm' || rawMeetingId === undefined || rawMeetingId === '') {
-    throw new Error(`created meeting link ${url.toString()} has no meeting id`);
-  }
-  createdMeetings.push({ page, meetingId: decodeURIComponent(rawMeetingId) });
-  return url.toString();
+  createdMeetings.push({ page, meetingId: meetingIdFromLink(meetingLink) });
+  return meetingLink;
 }
 
 /** Start a real meeting room once the owner's waiting overlay shows; harmless when already running. */
@@ -410,8 +427,20 @@ export async function startIfWaiting(page: Page): Promise<boolean> {
   } catch {
     return false;
   }
-  await start.click();
   const overlay = page.getByRole('region', { name: 'Waiting for the meeting to start' });
+  if (new URL(page.url()).searchParams.get('start') === '1') {
+    // "Start now" starts the room by itself and retries while Kaki gets ready: give that its window,
+    // and press Try again only if it gave up.
+    const retry = page.getByRole('button', { name: 'Try again' });
+    await Promise.race([
+      overlay.waitFor({ state: 'hidden', timeout: 30_000 }),
+      retry.waitFor({ state: 'visible', timeout: 30_000 }),
+    ]).catch(() => undefined);
+    if (!(await overlay.isVisible().catch(() => false))) return true;
+    if (await retry.isVisible().catch(() => false)) await retry.click();
+  } else {
+    await start.click();
+  }
   await Promise.race([
     overlay.waitFor({ state: 'hidden', timeout: 60_000 }),
     page.getByRole('alert').first().waitFor({ timeout: 60_000 }),
@@ -419,22 +448,17 @@ export async function startIfWaiting(page: Page): Promise<boolean> {
   return !(await overlay.isVisible().catch(() => false));
 }
 
-/** Open a created meeting as its owner and start it. */
+/**
+ * Open a created meeting as its owner and start it. Start now already opens `/m/<id>/room`, so go
+ * straight there: the public join page can render its signed-out name form before sign-in resolves,
+ * and clicking that form's Join would stall the owner outside the room.
+ */
 export async function enterOwnRoom(page: Page, link: string): Promise<void> {
-  await page.goto(link);
-  const join = page.getByRole('button', { name: 'Join meeting' });
-  await page
-    .waitForFunction(
-      () =>
-        Array.from(document.querySelectorAll('button')).some(
-          (button) => button.textContent?.trim() === 'Join meeting' || button.textContent?.trim() === 'Leave',
-        ),
-      undefined,
-      { timeout: 30_000 },
-    )
-    .catch(() => undefined);
-  if (await join.isVisible().catch(() => false)) await join.click();
-  await page.waitForURL(/\/m\/[^/]+\/room/, { timeout: 20_000 }).catch(() => undefined);
+  const url = new URL(link, BASE);
+  const path = url.pathname.replace(/\/+$/, '');
+  url.pathname = path.endsWith('/room') ? path : `${path}/room`;
+  // Start now already leaves the page on this very room: do not reload it and lose its auto-start.
+  if (new URL(page.url()).pathname !== url.pathname) await page.goto(url.toString());
   await waitForRoomBar(page);
   await startIfWaiting(page);
 }

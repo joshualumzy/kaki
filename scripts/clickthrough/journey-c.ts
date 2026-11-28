@@ -51,7 +51,7 @@ async function main(): Promise<void> {
         return;
       }
       const titleVisible = await page.locator('#new-meeting-title').isVisible().catch(() => false);
-      const samplePanel = page.getByText('The sample workspace is for practice');
+      const samplePanel = page.getByText('The sample workspace can hold this meeting');
       const panelVisible = await samplePanel.isVisible().catch(() => false);
       if (!titleVisible && panelVisible) {
         run.finding(

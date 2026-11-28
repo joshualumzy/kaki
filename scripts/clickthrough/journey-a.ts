@@ -99,7 +99,7 @@ async function main(): Promise<void> {
     await step(run, ownerPage, 'create start-now meeting', async () => {
       meetingLink = await createMeeting(ownerPage, `Clickthrough start now ${suffix}`);
       const shot = await run.shot(ownerPage, 'meeting-created');
-      run.pass(`Start now creates a meeting and shows its invite link (${shot}).`);
+      run.pass(`Start now creates a meeting and opens its owner's room (${shot}).`);
     });
 
     let roomOpened = false;

@@ -103,9 +103,12 @@ async function expectMicHelp(run: Run, page: Page, where: string): Promise<void>
     run.finding('ERROR', where, 'a denied microphone showed no message at all', shot);
     return;
   }
-  // A real meeting asks for the microphone "to take part"; a speech-only practice asks "to speak
-  // in the meeting". Both must name the browser's site settings, which is the way out.
-  if (!/Allow it in your browser's site settings to (?:take part|speak in the meeting)\./.test(message)) {
+  // A real meeting asks for the microphone "to take part"; a speech-only practice says to allow it
+  // "then rejoin to speak". Both must name the browser's site settings, which is the way out.
+  if (
+    !/Allow it in your browser's site settings to take part\./.test(message) &&
+    !/Allow it in your browser's site settings, then rejoin to speak\./.test(message)
+  ) {
     run.finding('CONFUSING', where, `the message does not say how to allow the microphone: "${message}"`, shot);
   } else {
     run.pass(`${where}: a denied microphone gets the plain site-settings message: "${message}" (${shot}).`);
@@ -176,7 +179,7 @@ async function main(): Promise<void> {
     if (invite !== '') {
       await step(run, noMicReal.page, 'real meeting mic denied', async () => {
         await joinAsGuest(noMicReal.page, invite, `No Mic ${suffix}`);
-        const mic = noMicReal.page.getByRole('button', { name: 'Mic off', exact: true });
+        const mic = noMicReal.page.getByRole('button', { name: 'Turn mic on', exact: true });
         await mic.click();
         await expectMicHelp(run, noMicReal.page, 'real meeting microphone denied');
         // Speaking still reaches the meeting through the fake recogniser with the browser mic denied.
@@ -192,7 +195,9 @@ async function main(): Promise<void> {
     await step(run, owner.page, 'close the real meeting', async () => {
       await owner.page.getByRole('button', { name: 'End for everyone' }).click();
       await owner.page.getByRole('button', { name: 'End the meeting' }).click();
-      await owner.page.getByRole('region', { name: 'Meeting ended' }).waitFor({ timeout: 30_000 });
+      await owner.page
+        .getByRole('alertdialog', { name: /meeting has ended|ended while you were away/i })
+        .waitFor({ timeout: 30_000 });
       const response = await owner.page.request.post(
         `${BASE}/api/meetings/${encodeURIComponent(meetingId)}/meeting/close`,
       );
