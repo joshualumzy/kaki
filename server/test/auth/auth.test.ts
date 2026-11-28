@@ -174,6 +174,17 @@ describe('auth', () => {
     }
   });
 
+  it('signs out this browser and rejects the old session', async () => {
+    const user = await signInGoogle(store, 'Ada');
+    expect((await get('/api/workspaces', user.cookie)).status).toBe(200);
+
+    const response = await post('/api/auth/logout', {}, user.cookie);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
+
+    expect((await get('/api/workspaces', user.cookie)).status).toBe(401);
+  });
+
   it('shows the meeting code to the host only', async () => {
     const { meeting, owner } = await openMeeting();
 

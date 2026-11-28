@@ -42,13 +42,14 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
     await postgres?.dispose();
   });
 
-  it('stores a host account and a session, and drops expired sessions', async () => {
-    const user = await store.createUser({ email, passwordHash: 'scrypt:salt:hash' });
+  it('stores a user and a session, and drops expired sessions', async () => {
+    const googleSub = `google-${randomUUID()}`;
+    const user = await store.createGoogleUser({ googleSub, name: 'Ada Lovelace', email });
     expect(user.email).toBe(email);
 
-    const found = await store.findUserByEmail(email);
+    const found = await store.findUserById(user.id);
     expect(found?.id).toBe(user.id);
-    expect(found?.passwordHash).toBe('scrypt:salt:hash');
+    expect(found?.googleSub).toBe(googleSub);
     expect(found?.createdAt).toBeInstanceOf(Date);
 
     const tokenHash = `auth-test-${randomUUID()}`;
@@ -85,10 +86,20 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
     expect(await store.findSession(expiredHash)).toBeUndefined();
   });
 
-  it('refuses to overwrite an existing host account', async () => {
+  it('refuses a second Google account with an existing email', async () => {
+    const duplicateEmail = `duplicate-${randomUUID()}@example.test`;
+    await store.createGoogleUser({
+      googleSub: `google-${randomUUID()}`,
+      name: 'Ada Lovelace',
+      email: duplicateEmail,
+    });
     await expect(
-      store.createUser({ email, passwordHash: 'scrypt:other:hash' }),
-    ).rejects.toThrow(/already exists/);
+      store.createGoogleUser({
+        googleSub: `google-${randomUUID()}`,
+        name: 'Someone else',
+        email: duplicateEmail,
+      }),
+    ).rejects.toThrow(/already belongs to another Google account/);
   });
 
   it('creates a Google user with one personal workspace and reuses both', async () => {
@@ -375,10 +386,9 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
     expect(await meetings.get(secondMeeting.id)).toBeDefined();
     expect(await tools.list(firstWorkspace)).toEqual([]);
     expect(await tools.list(secondWorkspace)).toHaveLength(1);
-    expect(await store.findUserByEmail(first.email)).toBeUndefined();
     expect(await store.findUserById(first.id)).toBeUndefined();
     expect(await store.listWorkspacesForUser(first.id)).toEqual([]);
-    expect(await store.findUserByEmail(second.email)).toBeDefined();
+    expect(await store.findUserById(second.id)).toBeDefined();
     expect(await store.listWorkspacesForUser(second.id)).toHaveLength(1);
 
     const state = await postgres.pool.query<{ id: string }>('select id from meeting_state');

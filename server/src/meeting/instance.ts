@@ -391,8 +391,6 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
    * checked. Cues read this instead of the retained holders, who outlive an individual departure.
    */
   let presentSeats: Set<string> | undefined;
-  // The plan the owner opened, frozen for non-owners so later draft edits never leak into it.
-  let lobbySnapshot: Scenario | undefined;
   // The server owns the empty-room pause: a running meeting pauses once the room has read empty
   // across the poll debounce (EMPTY_ROOM_PAUSE_MS), and resumes the moment someone returns, but
   // only when the pause was the empty-room kind. A person's explicit Stop stays paused, and the
@@ -835,9 +833,6 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
     if (auth !== undefined || !meetingCode.fixed) hub.endRoleSessions?.(MEETING_ENDED_MESSAGE);
     void auth?.releaseMeeting(previousMeetingId);
     cancelPendingStart('the meeting was reset while it was starting');
-    // A new meeting identity means the opened room is gone; its public lobby snapshot must not
-    // carry into the next one. The first arrival's reset keeps the identity, so it keeps the plan.
-    lobbySnapshot = undefined;
     // A per-visitor practice is one meeting of its own, addressed by its registry id: a reset
     // (New meeting) keeps that id so its prefixed routes and room stay resolvable.
     if (!perVisitorPractice) meeting.id = randomUUID();
@@ -1326,14 +1321,6 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
     roomPoll.start();
   }
 
-  /** Setup writes are refused from the moment Start begins until it commits or fails. */
-  function setupLocked(): 'starting' | 'started' | undefined {
-    const phase = session.phase();
-    if (phase === 'running') return 'started';
-    if (phase === 'starting') return 'starting';
-    return undefined;
-  }
-
   /** The roles the setup offers as person seats, including a role the owner added in setup. */
   function personSeatRoles(setup: MeetingSetup): string[] {
     return setupPersonSeatRoles(setup);
@@ -1449,14 +1436,9 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
     return phase === 'running' ? session.active() : seating().scenario;
   }
 
-  /** What the public may see of the plan: the pack until the owner opens a room, then that snapshot. */
+  /** What the public may see of the plan: always the pack, never the owner's unopened draft. */
   function publicScenario(): Scenario {
-    return lobbySnapshot ?? fullScenario;
-  }
-
-  /** The owner opened the room: freeze exactly the plan they opened as the public lobby view. */
-  function captureLobbySnapshot(): void {
-    lobbySnapshot = seating().scenario;
+    return fullScenario;
   }
 
   /**
@@ -1963,9 +1945,7 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
       seating,
       visibleScenario,
       publicScenario,
-      captureLobbySnapshot,
       shapeLobbyFor,
-      setupLocked,
       scheduleSave: () => persistence?.scheduleSave(),
       writeHumanLine: (input) => writeHumanLine(input),
       onActivity: touch,

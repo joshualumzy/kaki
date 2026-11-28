@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { type KakiEvent } from '@kaki/shared';
 import { createAuth } from '../src/auth/module';
-import { hashPassword, hashToken } from '../src/auth/password';
+import { hashToken } from '../src/auth/password';
 import { createMemoryAuthStore, type AuthStore } from '../src/auth/store';
 import { createAgendaClock } from '../src/host/clock';
 import { createMeetingModule } from '../src/host/meeting';
@@ -578,8 +578,11 @@ describe('human-line security with sign-in on', () => {
     setPeople(people: Array<{ name: string }>): void;
   }> {
     const store: AuthStore = createMemoryAuthStore();
-    const user = await store.createUser({ email: 'host@example.com', passwordHash: await hashPassword('host-password') });
-    await store.updateUserProfile({ id: user.id, name: 'Ada', email: user.email });
+    const user = await store.createGoogleUser({
+      googleSub: randomUUID(),
+      name: 'Ada',
+      email: 'host@example.com',
+    });
     // A real meeting's owner is a signed-in product user, not the legacy password host.
     const token = randomUUID();
     await store.createSession({

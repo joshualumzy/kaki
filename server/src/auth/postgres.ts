@@ -179,15 +179,6 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
   }
 
   return {
-    async findUserByEmail(email) {
-      const result = await pool.query<UserRow>(
-        `select ${USER_COLUMNS} from users where email = $1`,
-        [email],
-      );
-      const row = result.rows[0];
-      return row === undefined ? undefined : toUser(row);
-    },
-
     async findUserById(id) {
       const result = await pool.query<UserRow>(
         `select ${USER_COLUMNS} from users where id = $1`,
@@ -199,25 +190,6 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
 
     async findUserByGoogleSub(googleSub) {
       return findUserByGoogleSub(pool, googleSub);
-    },
-
-    async createUser({ email, passwordHash }) {
-      try {
-        const result = await pool.query<UserRow>(
-          `insert into users (id, email, password_hash)
-           values ($1, $2, $3)
-           returning ${USER_COLUMNS}`,
-          [randomUUID(), email, passwordHash],
-        );
-        const row = result.rows[0];
-        if (row === undefined) throw new Error('Postgres did not return the new host account');
-        return toUser(row);
-      } catch (error) {
-        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-          throw new Error('A host account with that email already exists.', { cause: error });
-        }
-        throw error;
-      }
     },
 
     async createGoogleUser({ googleSub, name, email, picture = null }) {

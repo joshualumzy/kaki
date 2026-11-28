@@ -4,7 +4,7 @@ import WebSocket from 'ws';
 import type { KakiEvent, Task } from '@kaki/shared';
 import type { KakiApp } from '../../src/app';
 import { createAuth } from '../../src/auth/module';
-import { hashPassword, hashToken } from '../../src/auth/password';
+import { hashToken } from '../../src/auth/password';
 import { createMemoryAuthStore, type UserRecord } from '../../src/auth/store';
 import {
   createRealTestApp,
@@ -17,7 +17,6 @@ import {
 import { testScenario } from '../fixtures/scenario';
 
 const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'host-password';
 
 type SocketResult = { ok: true; ws: WebSocket; messages: KakiEvent[] } | { ok: false; status: number };
 
@@ -58,7 +57,7 @@ function connect(port: number, channel: 'screen' | 'participant' | string, cooki
 
 async function authApp(): Promise<{ app: TestAppWithMeeting; port: number; store: ReturnType<typeof createMemoryAuthStore>; host: UserRecord }> {
   const store = createMemoryAuthStore();
-  const host = await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
+  const host = await store.createGoogleUser({ googleSub: randomUUID(), name: 'Ada', email: HOST_EMAIL });
   const auth = createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
   const app = await createRealTestApp(
     {

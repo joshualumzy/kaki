@@ -1,13 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KakiEvent } from '@kaki/shared';
 import { createAuth } from '../../src/auth/module';
-import { hashPassword } from '../../src/auth/password';
 import { createMemoryAuthStore } from '../../src/auth/store';
 import { createRunnerClient } from '../../src/npc/runnerClient';
 import { createRealTestApp, meetingUrl, portOf, type TestAppWithMeeting } from '../helpers';
 
 const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'correct-horse-battery';
 const SERVICE_TOKEN = 'runner-secret';
 
 const transcript = {
@@ -33,7 +32,7 @@ describe('the AI runner HTTP client', () => {
 
   async function authApp(): Promise<{ app: TestAppWithMeeting; baseUrl: string; meetingId: string }> {
     const store = createMemoryAuthStore();
-    const owner = await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
+    const owner = await store.createGoogleUser({ googleSub: randomUUID(), name: 'Ada', email: HOST_EMAIL });
     const auth = createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
     app = await createRealTestApp(
       {

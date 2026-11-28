@@ -170,19 +170,15 @@ export interface RequestContext {
   /** The scenario a browser is shown now: the sealed meeting once started, the draft setup in the lobby. */
   visibleScenario(service?: boolean): Scenario;
   /**
-   * What a non-owner sees before a meeting starts: the plan captured when the owner opened the
-   * room, or the pack when no meeting has been opened. Never the owner's unopened draft.
+   * What a non-owner sees before a meeting starts: always the pack, never the owner's unopened
+   * draft.
    */
   publicScenario(): Scenario;
-  /** Freeze the plan the owner just opened as the public lobby view. */
-  captureLobbySnapshot(): void;
   /**
    * The first person into an opened lobby picks the agenda for their seat (what the reset they
    * replaced used to shape): install it without resetting the meeting. A no-op for an edited draft.
    */
   shapeLobbyFor(seat: string): void;
-  /** Why setup cannot change right now, if it cannot. */
-  setupLocked(): 'starting' | 'started' | undefined;
   /** Queue a save of the current meeting, including the setup draft; a no-op without persistence. */
   scheduleSave(): void;
   /** The one writer for a person's finalized line; speaker and seat are checked server-side. */

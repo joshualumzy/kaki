@@ -125,7 +125,6 @@ describe('delete account', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true });
     expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
-    expect(await store.findUserByEmail('ada@example.test')).toBeUndefined();
     expect(await store.findUserById(ada.user.id)).toBeUndefined();
     expect(await store.listWorkspacesForUser(ada.user.id)).toEqual([]);
     expect(await store.getWorkspace(personal.id)).toBeUndefined();
@@ -144,7 +143,7 @@ describe('delete account', () => {
 
     expect((await deleteAccount(ada.cookie, { confirm: 'DELETE' })).status).toBe(200);
 
-    expect(await store.findUserByEmail('grace@example.test')).toBeDefined();
+    expect(await store.findUserById(grace.user.id)).toBeDefined();
     expect(await store.listWorkspacesForUser(grace.user.id)).toHaveLength(1);
     expect((await store.findSession(grace.tokenHash))?.userId).toBe(grace.user.id);
     expect((await meetings.get(graceMeeting))?.status).toBe('open');

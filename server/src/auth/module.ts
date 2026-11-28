@@ -270,7 +270,7 @@ export function createAuth({
     const session = await currentSession(request);
     if (session !== undefined) {
       if (session.userId === null || session.userId === undefined) {
-        // A guest or password host has no account-wide sessions; signing out this one is all there is.
+        // A guest has no account-wide sessions; signing out this one is all there is.
         await store.releaseSeats({ holder: session.tokenHash });
         await store.deleteSession(session.tokenHash);
         notifySessionEnded(session.tokenHash, 'revoked');
@@ -295,8 +295,7 @@ export function createAuth({
       return;
     }
     // Host and participant sessions taken in a meeting still belong to the signed-in account:
-    // the seat is a meeting role, never a downgrade of the account. A password host has no user
-    // id and stays a plain host.
+    // the seat is a meeting role, never a downgrade of the account.
     const accountId =
       session.kind === 'user' || session.kind === 'host' || session.kind === 'participant'
         ? session.userId
@@ -550,8 +549,7 @@ export function createAuth({
       if (audience.kind === 'screen') {
         // The shared screen is the owner's: it carries every seat's private facts and unfinished
         // drafts. A participant follows the meeting through their own projection instead. A real
-        // meeting's host is its owner or a workspace admin (a `user` session resolved to `host`),
-        // while a password owner is already a `host` session.
+        // meeting's host is its owner or a workspace admin (a `user` session resolved to `host`).
         if (principal.kind !== 'host') {
           return { ok: false, message: 'Only the meeting owner can follow the shared screen' };
         }

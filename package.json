@@ -33,7 +33,6 @@
     "seed": "tsx docker/seed/index.ts",
     "seed:verify": "tsx docker/verify.ts",
     "index:knowledge": "tsx server/src/wingman/knowledge/cli.ts",
-    "host:create": "tsx server/src/auth/cli.ts",
     "meeting:reset": "bash scripts/meeting-reset.sh",
     "knowledge:check": "tsx server/src/wingman/knowledge/check.ts"
   },

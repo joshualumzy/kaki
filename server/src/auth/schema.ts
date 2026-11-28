@@ -10,7 +10,7 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
       created_at timestamptz not null default now()
     )
   `);
-  // Google is the product sign-in; password accounts are still created by the host CLI.
+  // Google is the product sign-in; an account row has no password of its own.
   await pool.query('alter table users add column if not exists google_sub text');
   await pool.query('alter table users add column if not exists name text');
   await pool.query('alter table users add column if not exists picture text');

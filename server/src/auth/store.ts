@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 /** Who a session belongs to. */
 export type SessionKind = 'host' | 'participant' | 'user' | 'guest';
 
-/** A product user, created by Google sign-in, or a password account made by the host CLI. */
+/** A product user, created by Google sign-in. */
 export interface UserRecord {
   id: string;
   email: string;
@@ -95,10 +95,8 @@ interface SeatClaim {
 
 /** Everything the auth module needs from persistence. */
 export interface AuthStore {
-  findUserByEmail(email: string): Promise<UserRecord | undefined>;
   findUserById(id: string): Promise<UserRecord | undefined>;
   findUserByGoogleSub(googleSub: string): Promise<UserRecord | undefined>;
-  createUser(input: { email: string; passwordHash: string }): Promise<UserRecord>;
   /**
    * Upsert a Google user by `google_sub`, and on first sign-in create their personal workspace
    * with them as admin in the same transaction. A second sign-in neither duplicates the user nor
@@ -280,31 +278,12 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
   }
 
   return {
-    async findUserByEmail(email) {
-      const id = userIdByEmail.get(email);
-      return id === undefined ? undefined : usersById.get(id);
-    },
     async findUserById(id) {
       return usersById.get(id);
     },
     async findUserByGoogleSub(googleSub) {
       const id = userIdByGoogleSub.get(googleSub);
       return id === undefined ? undefined : usersById.get(id);
-    },
-    async createUser({ email, passwordHash }) {
-      if (userIdByEmail.has(email)) {
-        throw new Error('A host account with that email already exists.');
-      }
-      const user: UserRecord = {
-        id: randomUUID(),
-        email,
-        passwordHash,
-        googleSub: null,
-        name: null,
-        picture: null,
-        createdAt: new Date(now()),
-      };
-      return rememberUser(user);
     },
     async createGoogleUser({ googleSub, name, email, picture = null }) {
       const existingBySub = userIdByGoogleSub.get(googleSub);
