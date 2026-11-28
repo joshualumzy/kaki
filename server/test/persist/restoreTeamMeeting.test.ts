@@ -18,6 +18,8 @@ import {
   meetingUrl,
   portOf,
   realModulesWith,
+  setBlankDraftForTest,
+  setupForTest,
   waitFor,
   type TestAppWithMeeting,
   type TestMeeting,
@@ -178,7 +180,7 @@ describe('restoring a real team meeting from its own setup', () => {
     await endMeeting(app1, meeting1);
     // The owner starts the next meeting from a blank plan before the restart: the saved draft is
     // empty while the meeting that ran is still the one being reviewed.
-    expect((await fetch(meetingUrl(app1, meeting1.id, '/api/setup/blank'), { method: 'POST' })).status).toBe(200);
+    setBlankDraftForTest(meeting1);
     await first.flush();
     expect(store.saved?.phase).toBe('ended');
     expect(store.saved?.draft.title).toBe('');
@@ -201,14 +203,8 @@ describe('restoring a real team meeting from its own setup', () => {
     expect(scenarioResponse.status).toBe(200);
     expectOwnTeamScenario(await scenarioResponse.json(), seats);
 
-    const setupResponse = await fetch(meetingUrl(app2, meeting2.id, '/api/setup'), {
-      headers: { cookie: owner.cookie },
-    });
-    expect(setupResponse.status).toBe(200);
-    const setup = (await setupResponse.json()) as { setup: MeetingSetup; phase: string };
-    expect(setup.phase).toBe('ended');
     // The blank next-meeting draft is reachable and editable; it never leaks into the live scenario.
-    expect(setup.setup.title).toBe('');
+    expect(setupForTest(meeting2).title).toBe('');
     expect(meeting2.session.phase()).toBe('ended');
   });
 
@@ -275,12 +271,9 @@ describe('restoring a real team meeting from its own setup', () => {
     expectOwnTeamScenario(await response.json(), seats);
     expect(meeting2.session.phase()).toBe('running');
 
-    const setup = (await (
-      await fetch(meetingUrl(app2, meeting2.id, '/api/setup'), { headers: { cookie: owner.cookie } })
-    ).json()) as { setup: MeetingSetup; started: boolean };
-    expect(setup.started).toBe(true);
-    expect(setup.setup.title).toBe('Team playtest meeting');
-    expect(setup.setup.roles.map((role) => role.id)).toEqual(expect.arrayContaining(seats));
+    expect(meeting2.session.phase()).toBe('running');
+    expect(setupForTest(meeting2).title).toBe('Team playtest meeting');
+    expect(setupForTest(meeting2).roles.map((role) => role.id)).toEqual(expect.arrayContaining(seats));
   });
 
   it('restores a practice meeting from the pack, never from a team setup', async () => {
@@ -345,9 +338,7 @@ describe.skipIf(connectionString === undefined)('restoring a team meeting from P
       });
       expect(response.status).toBe(200);
       expectOwnTeamScenario(await response.json(), seats);
-      expect((await fetch(meetingUrl(app2, meeting2.id, '/api/setup'), {
-        headers: { cookie: owner.cookie },
-      })).status).toBe(200);
+      expect(setupForTest(meeting2)).toBeDefined();
     } finally {
       await postgres.dispose();
     }

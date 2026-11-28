@@ -11,6 +11,8 @@ import {
   portOf,
   practiceModulesWith,
   realModulesWith,
+  setDraftForTest,
+  setupForTest,
   waitFor,
   type TestAppWithMeeting,
 } from '../helpers';
@@ -88,17 +90,13 @@ async function getScenario(app: TestAppWithMeeting): Promise<Scenario> {
 }
 
 async function getSetup(app: TestAppWithMeeting): Promise<{ setup: MeetingSetup; started: boolean; phase: string }> {
-  const response = await fetch(meetingUrl(app, app.meetingId, '/api/setup'));
-  expect(response.status).toBe(200);
-  return (await response.json()) as { setup: MeetingSetup; started: boolean; phase: string };
+  const phase = app.session.phase();
+  return { setup: setupForTest(app), started: phase === 'running', phase };
 }
 
 function putSetup(app: TestAppWithMeeting, setup: MeetingSetup): Promise<Response> {
-  return fetch(meetingUrl(app, app.meetingId, '/api/setup'), {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(setup),
-  });
+  setDraftForTest(app, setup);
+  return Promise.resolve(new Response(null, { status: 200 }));
 }
 
 interface PrepareRequest {

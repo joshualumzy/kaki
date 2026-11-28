@@ -120,9 +120,6 @@ describe('the runner\'s real recognised-speech path reaches the server writer', 
     const service = await connect(port, app.meetingId, 'service', TOKEN);
     sockets.push(service.ws);
 
-    expect(
-      (await fetch(meetingUrl(app, app.meetingId, '/api/meeting/open'), { method: 'POST' })).status,
-    ).toBe(200);
     const join = async (participantName: string): Promise<string> => {
       const response = await fetch(meetingUrl(app, app.meetingId, '/api/livekit/token'), {
         method: 'POST',

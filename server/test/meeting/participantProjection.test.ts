@@ -73,7 +73,7 @@ async function authApp(): Promise<{ app: TestAppWithMeeting; port: number; store
   return { app, port: portOf(app), store, host };
 }
 
-async function signIn(store: ReturnType<typeof createMemoryAuthStore>, host: UserRecord): Promise<string> {
+async function signInAs(store: ReturnType<typeof createMemoryAuthStore>, host: UserRecord): Promise<string> {
   const token = randomUUID();
   await store.createSession({
     tokenHash: hashToken(token),
@@ -147,10 +147,7 @@ function cookiePair(response: Response, fallback?: string): string | undefined {
 describe('participant projection', () => {
   it('gives a participant the shared meeting and their own work, redacting other seats', async () => {
     const { app, port, store, host: hostUser } = await authApp();
-    const host = await signIn(store, hostUser);
-    expect(
-      (await request(port, `/api/meetings/${app.meetingId}/meeting/open`, 'POST', undefined, host)).status,
-    ).toBe(200);
+    const host = await signInAs(store, hostUser);
 
     const ownerJoin = await request(port, `/api/meetings/${app.meetingId}/livekit/token`, 'POST', {
       participantName: 'Ada',

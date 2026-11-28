@@ -19,7 +19,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -94,7 +94,7 @@ async function endedMeetingWithMinutes(options: {
 describe('workspace meeting history API', () => {
   it('lists only ended meetings for a member, with their minutes and to-dos', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     const endedId = await endedMeetingWithMinutes({ store, meetings, owner: ada, workspaceId: workspace.workspace.id });
     await meetings.create({ workspaceId: workspace.workspace.id, ownerUserId: ada.user.id, title: 'Still open' });
@@ -121,8 +121,8 @@ describe('workspace meeting history API', () => {
 
   it('keeps history to workspace members and refuses a signed-out caller', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     const endedId = await endedMeetingWithMinutes({ store, meetings, owner: ada, workspaceId: workspace.workspace.id });
 
@@ -141,8 +141,8 @@ describe('workspace meeting history API', () => {
 
   it('lets only the owner or a workspace admin tick a to-do done', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await store.addWorkspaceMember({ workspaceId: workspace.workspace.id, userId: ben.user.id, role: 'member' });
     const endedId = await endedMeetingWithMinutes({ store, meetings, owner: ada, workspaceId: workspace.workspace.id });
@@ -183,7 +183,7 @@ describe('workspace meeting history API', () => {
 
   it('does not show one workspace’s meeting under another', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const first = await store.createWorkspace({ name: 'First', createdBy: ada.user.id });
     const second = await store.createWorkspace({ name: 'Second', createdBy: ada.user.id });
     const endedId = await endedMeetingWithMinutes({ store, meetings, owner: ada, workspaceId: first.workspace.id });

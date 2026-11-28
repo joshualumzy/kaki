@@ -145,7 +145,6 @@ function runnerHeaders(): Record<string, string> {
 }
 
 async function joinAndStart(port: number, meetingId: string, name: string): Promise<void> {
-  expect((await request(port, `/api/meetings/${meetingId}/meeting/open`, 'POST')).status).toBe(200);
   const joined = await request(port, `/api/meetings/${meetingId}/livekit/token`, 'POST', {
     participantName: name,
     participantRole: 'chef',
@@ -380,7 +379,7 @@ describe('many meetings at once', () => {
     const own = await connect(port, meetingA.id, 'chef', cookie, 'participant');
     sockets.push(own);
     // ...and is refused on the other meeting, over HTTP and the WebSocket upgrade.
-    const refusedHttp = await request(port, `/api/meetings/${meetingB.id}/meeting/participants`, 'GET', undefined, { cookie });
+    const refusedHttp = await request(port, `/api/meetings/${meetingB.id}/meeting-code`, 'GET', undefined, { cookie });
     expect(refusedHttp.status).toBe(401);
     await expect(connect(port, meetingB.id, 'chef', cookie, 'participant')).rejects.toThrow();
 

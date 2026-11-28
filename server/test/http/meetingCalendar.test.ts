@@ -30,7 +30,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -299,7 +299,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -369,7 +369,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -406,8 +406,8 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base, meetings, workspaceTools } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     const calendar = await calendarServer();
@@ -465,8 +465,8 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     const meeting = await scheduleMeeting(base, ada.cookie, workspaceId, 'Private sync');
 
@@ -492,7 +492,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
 
     const list = await request(base, `/api/workspaces/${workspaceId}/calendar/events`, {
@@ -508,7 +508,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -532,7 +532,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -575,8 +575,8 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base, meetings } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -601,7 +601,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -624,7 +624,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base, meetings } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -656,7 +656,7 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
@@ -695,8 +695,8 @@ describe('workspace calendar and meeting events', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store);
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'admin' });
     const calendar = await calendarServer();

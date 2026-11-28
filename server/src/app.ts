@@ -29,7 +29,7 @@ import { handleAuthRoutes } from './http/routes/auth';
 import { handlePractice } from './http/routes/practice';
 import { handleIdle } from './http/routes/idle';
 import { handleHealth } from './http/routes/meeting';
-import { handleAgendaFromCalendar, handleTellKaki } from './http/routes/agenda';
+import { handleTellKaki } from './http/routes/agenda';
 import {
   handleCancelMeeting,
   handleCreateMeeting,
@@ -100,8 +100,6 @@ export interface CreateAppOptions {
   auth?: Auth;
   /** The mock calendar server; when set, `/api/calendar/:id` shows an event a person can read. */
   calendar?: CalendarSettings;
-  /** How the setup import reads the calendar; tests inject a fake, elsewhere global fetch is used. */
-  calendarFetch?: typeof fetch;
   actionTools?: ActionToolOptions;
   /** The workspace tool table; absent uses an in-memory store (tests, and a database-less server). */
   workspaceTools?: WorkspaceToolStore;
@@ -215,7 +213,6 @@ function buildServerRouteTable({ auth }: { auth: Auth | undefined }): RoutedRout
     return routes;
   }
   routes.push(
-    { method: 'POST', path: '/api/auth/login', access: 'public', handle: handleAuthRoutes },
     { method: 'POST', path: '/api/auth/logout', access: 'public', handle: handleAuthRoutes },
     { method: 'POST', path: '/api/auth/logout-all', access: 'public', handle: handleAuthRoutes },
     { method: 'GET', path: '/api/auth/me', access: 'public', handle: handleAuthRoutes },
@@ -249,7 +246,6 @@ function buildServerRouteTable({ auth }: { auth: Auth | undefined }): RoutedRout
     { method: 'GET', path: '/api/meetings/:id/calendar.ics', access: 'user', handle: handleMeetingCalendarIcs },
     { method: 'POST', path: '/api/meetings/:id/calendar-sync', access: 'user', handle: handleMeetingCalendarSync },
     { method: 'POST', path: '/api/tell-kaki', access: 'user', handle: handleTellKaki },
-    { method: 'POST', path: '/api/agenda/from-calendar', access: 'user', handle: handleAgendaFromCalendar },
     { method: 'GET', path: '/api/meetings/by-code/:code', access: 'public', handle: handleMeetingByCode },
     { method: 'GET', path: '/api/meetings/:id/info', access: 'public', handle: handleMeetingInfo },
     { method: 'POST', path: '/api/meetings/:id/join', access: 'public', handle: handleMeetingJoin },
@@ -402,7 +398,6 @@ export async function createApp({
   devRoutes = false,
   auth,
   calendar,
-  calendarFetch,
   actionTools = {},
   workspaceTools: workspaceToolsOption,
   indexWorkspaceTool: indexWorkspaceToolOption,
@@ -529,7 +524,6 @@ export async function createApp({
   // Paid work: one bucket per endpoint, keyed by both the account and the address that asked.
   const llmRequestLimit = Number.isFinite(llmRequestsPerMinute) && llmRequestsPerMinute > 0 ? llmRequestsPerMinute : 10;
   const tellKakiAttempts = createAttemptLimiter({ limit: llmRequestLimit, windowMs: 60_000 });
-  const agendaFromCalendarAttempts = createAttemptLimiter({ limit: llmRequestLimit, windowMs: 60_000 });
   // The calendar picker reads the real calendar, so it gets its own generous per-account budget.
   const calendarReadAttempts = createAttemptLimiter({ limit: 60, windowMs: 60_000 });
   // One bucket per address: a loop that clears its cookie and asks again cannot keep every
@@ -585,7 +579,6 @@ export async function createApp({
       ...(auth === undefined ? {} : { auth }),
       ...(serviceToken === undefined ? {} : { serviceToken }),
       ...(calendar === undefined ? {} : { calendar }),
-      ...(calendarFetch === undefined ? {} : { calendarFetch }),
       actionTools,
       roomRoster,
       draftOnly,
@@ -648,7 +641,6 @@ export async function createApp({
       ...(auth === undefined ? {} : { auth }),
       ...(serviceToken === undefined ? {} : { serviceToken }),
       ...(calendar === undefined ? {} : { calendar }),
-      ...(calendarFetch === undefined ? {} : { calendarFetch }),
       actionTools,
       roomRoster,
       draftOnly,
@@ -722,7 +714,6 @@ export async function createApp({
     meetings,
     llm,
     calendar,
-    calendarFetch,
     actionTools,
     workspaceTools,
     toolSource,
@@ -745,7 +736,6 @@ export async function createApp({
     guestJoinAttempts,
     meetingCodeLookupAttempts,
     tellKakiAttempts,
-    agendaFromCalendarAttempts,
     calendarReadAttempts,
     practiceAttempts,
     registry,
@@ -891,7 +881,6 @@ export async function createApp({
       guestJoinAttempts.clearAll();
       meetingCodeLookupAttempts.clearAll();
       tellKakiAttempts.clearAll();
-      agendaFromCalendarAttempts.clearAll();
       calendarReadAttempts.clearAll();
       practiceAttempts.clearAll();
       runnerControl.close();

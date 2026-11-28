@@ -60,7 +60,7 @@ describe('delete account', () => {
     await app.close();
   });
 
-  async function signIn(name: string, email: string): Promise<SignedIn> {
+  async function signInAs(name: string, email: string): Promise<SignedIn> {
     const user = await store.createGoogleUser({
       googleSub: `google-${randomUUID()}`,
       name,
@@ -114,7 +114,7 @@ describe('delete account', () => {
   }
 
   it('deletes the user and everything they own', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
     const personal = (await store.listWorkspacesForUser(ada.user.id))[0]!.workspace;
     const team = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     const meetingId = await createMeeting(ada.cookie, personal.id, 'Planning');
@@ -136,8 +136,8 @@ describe('delete account', () => {
   });
 
   it('leaves another user and their data untouched', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const grace = await signIn('Grace Hopper', 'grace@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const grace = await signInAs('Grace Hopper', 'grace@example.test');
     const graceWorkspace = (await store.listWorkspacesForUser(grace.user.id))[0]!.workspace;
     const graceMeeting = await createMeeting(grace.cookie, graceWorkspace.id, 'Ship it');
     await workspaceTools.save(toolRecord(graceWorkspace.id));
@@ -155,7 +155,7 @@ describe('delete account', () => {
   });
 
   it('refuses an unauthenticated request and deletes nothing', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
 
     const response = await deleteAccount(undefined, { confirm: 'DELETE' });
 
@@ -165,7 +165,7 @@ describe('delete account', () => {
   });
 
   it('refuses a cross-site request and deletes nothing', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
 
     const response = await request('DELETE', '/api/account', {
       cookie: ada.cookie,
@@ -178,7 +178,7 @@ describe('delete account', () => {
   });
 
   it('refuses a wrong or missing confirmation and deletes nothing', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
 
     const wrongCase = await deleteAccount(ada.cookie, { confirm: 'delete' });
     expect(wrongCase.status).toBe(400);
@@ -192,8 +192,8 @@ describe('delete account', () => {
   });
 
   it('ends owned meetings first and leaves other meetings open', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const grace = await signIn('Grace Hopper', 'grace@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const grace = await signInAs('Grace Hopper', 'grace@example.test');
     const adaWorkspace = (await store.listWorkspacesForUser(ada.user.id))[0]!.workspace;
     const graceWorkspace = (await store.listWorkspacesForUser(grace.user.id))[0]!.workspace;
     const adaMeeting = await createMeeting(ada.cookie, adaWorkspace.id, 'Ada open');
@@ -213,8 +213,8 @@ describe('delete account', () => {
   });
 
   it("keeps a team's data when a removed creator deletes their account", async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     const team = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await store.addWorkspaceMember({
       workspaceId: team.workspace.id,
@@ -249,8 +249,8 @@ describe('delete account', () => {
   });
 
   it("keeps a team and its meetings when the creator was not its last member", async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     const team = await store.createWorkspace({ name: 'Ada team', createdBy: ada.user.id });
     await store.addWorkspaceMember({
       workspaceId: team.workspace.id,
@@ -285,7 +285,7 @@ describe('delete account', () => {
   });
 
   it('refuses a guest session, a phone seat and the service token', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
     const personal = (await store.listWorkspacesForUser(ada.user.id))[0]!.workspace;
     const meetingId = await createMeeting(ada.cookie, personal.id, 'Ada open');
 
@@ -339,8 +339,8 @@ describe('delete account', () => {
   });
 
   it("deletes the account's own practice meetings and keeps other people's", async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     const adaPractice = await app.registry.createPractice({
       ownerUserId: ada.user.id,
       title: 'Ada practice',
@@ -368,8 +368,8 @@ describe('delete account', () => {
   });
 
   it("leaves the sample workspace and another visitor's practice meeting alone", async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     const practice = await app.registry.createPractice();
 
     expect((await deleteAccount(ada.cookie, { confirm: 'DELETE' })).status).toBe(200);
@@ -382,8 +382,8 @@ describe('delete account', () => {
   });
 
   it('rejects the old cookie and closes an open socket once the account is gone', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     // Ada is only a member of Ben's team: the workspace and meeting must outlive her account.
     const benTeam = await store.createWorkspace({ name: 'Ben team', createdBy: ben.user.id });
     await store.addWorkspaceMember({
@@ -428,8 +428,8 @@ describe('delete account', () => {
   });
 
   it("keeps an owned meeting in someone else's workspace and deletes one in its own", async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
-    const ben = await signIn('Ben Bitdiddle', 'ben@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
+    const ben = await signInAs('Ben Bitdiddle', 'ben@example.test');
     const adaWorkspace = (await store.listWorkspacesForUser(ada.user.id))[0]!.workspace;
     const benWorkspace = (await store.listWorkspacesForUser(ben.user.id))[0]!.workspace;
     const inOwnWorkspace = await createMeeting(ada.cookie, adaWorkspace.id, 'Ada own');
@@ -450,7 +450,7 @@ describe('delete account', () => {
   });
 
   it('removes nothing when the deletion cannot start', async () => {
-    const ada = await signIn('Ada Lovelace', 'ada@example.test');
+    const ada = await signInAs('Ada Lovelace', 'ada@example.test');
     const personal = (await store.listWorkspacesForUser(ada.user.id))[0]!.workspace;
     const meetingId = await createMeeting(ada.cookie, personal.id, 'Ada open');
     // A store that cannot delete meetings must fail loudly before any account data changes.

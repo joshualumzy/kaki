@@ -1,19 +1,14 @@
-import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import { defaultMeetingSetup, type Scenario } from '@kaki/shared';
+import type { Scenario } from '@kaki/shared';
 import { ACCESS_LEVELS } from '../../src/http/access';
 import { createApp, type KakiApp } from '../../src/app';
 import { createAuth, type Auth } from '../../src/auth/module';
-import { hashPassword, hashToken } from '../../src/auth/password';
 import { createMemoryAuthStore, type AuthStore, type UserRecord } from '../../src/auth/store';
 import { createRoomToken } from '../../src/services/livekit';
 import { SAMPLE_WORKSPACE_ID } from '../../src/workspace/constants';
 import { testScenario } from '../fixtures/scenario';
-import { meetingPath, openRealMeeting, portOf, type TestMeeting } from '../helpers';
-
-const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'correct-horse-battery';
+import { meetingPath, openRealMeeting, portOf, signInForTest, type TestMeeting } from '../helpers';
 
 type ConnectResult = { ok: true; ws: WebSocket } | { ok: false; status: number };
 
@@ -89,7 +84,6 @@ describe('one access layer', () => {
     roomRoster?: (roomName: string) => Promise<Array<{ name: string; role?: string }> | undefined>;
   } = {}): Promise<KakiApp> {
     store = createMemoryAuthStore();
-    await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
     auth = createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
     const app = await createApp({
       speechRecognition: 'browser',
@@ -116,28 +110,9 @@ describe('one access layer', () => {
     return fetch(`${base(app)}${path}`, cookie === undefined ? undefined : { headers: { cookie } });
   }
 
-  function put(app: KakiApp, path: string, body: unknown, cookie?: string): Promise<Response> {
-    const headers: Record<string, string> = { 'content-type': 'application/json' };
-    if (cookie !== undefined) headers.cookie = cookie;
-    return fetch(`${base(app)}${path}`, { method: 'PUT', headers, body: JSON.stringify(body) });
-  }
-
   /** A signed-in product user; a real meeting's owner must be an account, not a password host. */
-  async function signInGoogle(name: string): Promise<SignedIn> {
-    const email = `${randomUUID()}@example.com`;
-    const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
-    const token = randomUUID();
-    await store.createSession({
-      tokenHash: hashToken(token),
-      kind: 'user',
-      role: null,
-      meetingCode: null,
-      meetingId: null,
-      displayName: name,
-      userId: user.id,
-      expiresAt: new Date(Date.now() + 60_000),
-    });
-    return { user, cookie: `kaki_session=${token}` };
+  function signInGoogle(name: string): Promise<SignedIn> {
+    return signInForTest(store, undefined, name);
   }
 
   /** Create one real meeting owned by a signed-in account, without opening its room yet. */
@@ -155,14 +130,12 @@ describe('one access layer', () => {
     return { meeting, owner };
   }
 
-  /** Create one real meeting and open its room as its owner. */
+  /** Create one real meeting owned by a signed-in account. */
   async function openMeeting(
     app: KakiApp,
     options: { workspaceId?: string; agenda?: Array<{ title: string; minutes?: number }> } = {},
   ): Promise<{ meeting: TestMeeting; owner: SignedIn }> {
-    const created = await createMeeting(app, options);
-    expect((await post(app, meetingPath(created.meeting, '/api/meeting/open'), {}, created.owner.cookie)).status).toBe(200);
-    return created;
+    return createMeeting(app, options);
   }
 
   /** A guest joins the meeting's link, then takes a plain seat through the token route. */
@@ -223,8 +196,7 @@ describe('one access layer', () => {
 
     expect((await post(app, meetingPath(meeting, '/api/meeting/start'), {})).status).toBe(401);
 
-    // The owner opens the empty room and takes a seat; the old host token is replaced by the seat session.
-    expect((await post(app, meetingPath(meeting, '/api/meeting/open'), {}, owner.cookie)).status).toBe(200);
+    // The owner takes a seat; the old host token is replaced by the seat session.
     const seated = await post(
       app,
       meetingPath(meeting, '/api/livekit/token'),
@@ -288,14 +260,14 @@ describe('one access layer', () => {
     const { meeting, owner } = await openMeeting(app);
     const evil = 'http://evil.example';
 
-    const blocked = await fetch(`${base(app)}${meetingPath(meeting, '/api/meeting/open')}`, {
+    const blocked = await fetch(`${base(app)}${meetingPath(meeting, '/api/meeting/close')}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: owner.cookie, origin: evil },
       body: '{}',
     });
     expect(blocked.status).toBe(403);
 
-    const sameOrigin = await fetch(`${base(app)}${meetingPath(meeting, '/api/meeting/open')}`, {
+    const sameOrigin = await fetch(`${base(app)}${meetingPath(meeting, '/api/meeting/close')}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: owner.cookie, origin: base(app) },
       body: '{}',
@@ -341,45 +313,6 @@ describe('one access layer', () => {
     });
     expect(sameOriginSocket.ok).toBe(true);
     if (sameOriginSocket.ok) sameOriginSocket.ws.terminate();
-  });
-
-  // Legacy-only: a phone joins with a code and a role, receiving that role's card and facts.
-  it('never exposes an unopened owner draft on the public scenario, only the opened snapshot', async () => {
-    const app = await authApp();
-    const { meeting, owner } = await createMeeting(app);
-    const draftBase = defaultMeetingSetup(testScenario);
-    const draft = {
-      ...draftBase,
-      title: 'Private draft title',
-      agenda: [{ id: 'agenda-1', title: 'Private draft topic', minutes: 5, ownerRoleId: 'chef' }],
-    };
-    expect((await put(app, meetingPath(meeting, '/api/setup'), draft, owner.cookie)).status).toBe(200);
-
-    const publicBefore = (await (await get(app, meetingPath(meeting, '/api/scenario'))).json()) as Scenario;
-    expect(publicBefore.meetingTitle).not.toBe('Private draft title');
-    expect(publicBefore.agenda.map((item) => item.title)).not.toContain('Private draft topic');
-    const ownerBefore = (await (await get(app, meetingPath(meeting, '/api/scenario'), owner.cookie)).json()) as Scenario;
-    expect(ownerBefore.meetingTitle).toBe('Private draft title');
-
-    // Opening the room publishes exactly the plan that was opened.
-    expect((await post(app, meetingPath(meeting, '/api/meeting/open'), {}, owner.cookie)).status).toBe(200);
-    const publicOpened = (await (await get(app, meetingPath(meeting, '/api/scenario'))).json()) as Scenario;
-    expect(publicOpened.meetingTitle).toBe('Private draft title');
-    expect(publicOpened.agenda.map((item) => item.title)).toContain('Private draft topic');
-
-    // A later edit is the next meeting's draft; it must not change what this room shows.
-    const nextDraft = { ...draft, title: 'Next private title', agenda: [{ ...draft.agenda[0]!, title: 'Next private topic' }] };
-    expect((await put(app, meetingPath(meeting, '/api/setup'), nextDraft, owner.cookie)).status).toBe(200);
-    const publicStillOpened = (await (await get(app, meetingPath(meeting, '/api/scenario'))).json()) as Scenario;
-    expect(publicStillOpened.meetingTitle).toBe('Private draft title');
-    expect(publicStillOpened.agenda.map((item) => item.title)).not.toContain('Next private topic');
-    const ownerAfter = (await (await get(app, meetingPath(meeting, '/api/scenario'), owner.cookie)).json()) as Scenario;
-    expect(ownerAfter.meetingTitle).toBe('Next private title');
-
-    const chef = await joinGuest(app, meeting, 'Guest');
-    const seatBody = (await (await get(app, meetingPath(meeting, '/api/scenario'), chef)).json()) as Scenario;
-    expect(seatBody.meetingTitle).toBe('Private draft title');
-    expect(seatBody.agenda.map((item) => item.title)).not.toContain('Next private topic');
   });
 
   // Legacy-only: the public role picker and its pack role cards belong to the shared demo meeting.
@@ -437,21 +370,6 @@ describe('one access layer', () => {
     });
     expect(humanSeat.ok).toBe(false);
     if (!humanSeat.ok) expect(humanSeat.status).toBe(401);
-  });
-
-  it('honours X-Forwarded-For for rate limits only when KAKI_TRUST_PROXY=1', async () => {
-    vi.stubEnv('KAKI_TRUST_PROXY', '1');
-    const app = await authApp();
-    const attempt = (forwardedFor: string) =>
-      fetch(`${base(app)}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-forwarded-for': forwardedFor },
-        body: JSON.stringify({ email: 'limited@example.com', password: 'wrong' }),
-      });
-
-    for (let index = 0; index < 5; index += 1) expect((await attempt('198.51.100.1')).status).toBe(401);
-    expect((await attempt('198.51.100.1')).status).toBe(429);
-    expect((await attempt('198.51.100.2')).status).toBe(401);
   });
 
   it('refuses the devkey/secret LiveKit fallback when sign-in is on', async () => {

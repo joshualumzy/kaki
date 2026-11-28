@@ -66,10 +66,6 @@ async function requestUrl(
   });
 }
 
-function openMeeting(app: TestAppWithMeeting, cookie?: string): Promise<Response> {
-  return requestUrl(meetingUrl(app, app.meetingId, '/api/meeting/open'), 'POST', undefined, cookie);
-}
-
 function startMeeting(app: TestAppWithMeeting, cookie?: string): Promise<Response> {
   return requestUrl(meetingUrl(app, app.meetingId, '/api/meeting/start'), 'POST', undefined, cookie);
 }
@@ -156,7 +152,6 @@ async function humanOnlyApp(
 async function openAndSeatTwoPeople(
   app: TestAppWithMeeting,
 ): Promise<{ aliceSeat: string; benSeat: string }> {
-  expect((await openMeeting(app)).status).toBe(200);
   const alice = await joinOpenSeat(app, 'Alice');
   const ben = await joinOpenSeat(app, 'Ben');
   expect(app.session.holders()).toHaveLength(2);
@@ -504,7 +499,6 @@ describe('human lines are not held for a human-only meeting but are held with an
       },
     );
     apps.push(human);
-    expect((await openMeeting(human)).status).toBe(200);
     const alice = await joinOpenSeat(human, 'Alice');
     expect((await startMeeting(human)).status).toBe(200);
     await waitFor(() => (human.session.phase() === 'running' ? true : undefined), 'the human meeting to run');
@@ -625,7 +619,6 @@ describe('human-line security with sign-in on', () => {
 
   it('refuses anonymous sockets, another seat, another meeting, and lines outside a running meeting', async () => {
     const { app, port, host, setPeople } = await authOnApp();
-    expect((await openMeeting(app, host)).status).toBe(200);
     const ada = await guestSeat(app, 'Ada');
     const bao = await guestSeat(app, 'Bao');
     setPeople([{ name: 'Ada' }, { name: 'Bao' }]);
@@ -670,7 +663,6 @@ describe('human-line security with sign-in on', () => {
 
   it('refuses a held line tagged with another meeting or another seat', async () => {
     const { app, port, host, setPeople } = await authOnApp();
-    expect((await openMeeting(app, host)).status).toBe(200);
     const ada = await guestSeat(app, 'Ada');
     setPeople([{ name: 'Ada' }]);
     expect((await startMeeting(app, host)).status).toBe(200);
@@ -706,7 +698,6 @@ describe('human-line security with sign-in on', () => {
 
   it('records a signed-in host\'s own line when the host takes a seat', async () => {
     const { app, port, host, setPeople } = await authOnApp();
-    expect((await openMeeting(app, host)).status).toBe(200);
     // The owner joins their own seat: the host session now also carries that seat.
     const joined = await requestUrl(
       meetingUrl(app, app.meetingId, '/api/livekit/token'),
@@ -738,7 +729,6 @@ describe('human-line security with sign-in on', () => {
 
   it('accepts a recognised line through the service route and refuses a guest session', async () => {
     const { app, port, host, setPeople } = await authOnApp();
-    expect((await openMeeting(app, host)).status).toBe(200);
     const ada = await guestSeat(app, 'Ada');
     setPeople([{ name: 'Ada' }]);
     expect((await startMeeting(app, host)).status).toBe(200);

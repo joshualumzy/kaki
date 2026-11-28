@@ -24,7 +24,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -139,8 +139,8 @@ function closed(ws: WebSocket): Promise<number> {
 describe('workspace membership API', () => {
   it('lets an invite link add a member, never an admin, and a reset invalidates the old link', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
 
     const invite = await request(base, `/api/workspaces/${workspaceId}/invite`, {
@@ -189,8 +189,8 @@ describe('workspace membership API', () => {
 
   it('never invites into a personal or sample workspace, and only admins see the link', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
 
@@ -213,9 +213,9 @@ describe('workspace membership API', () => {
 
   it('lists members, promotes, demotes, removes, and keeps the last admin', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
-    const cara = await signIn(store, 'Cara');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
+    const cara = await signInAs(store, 'Cara');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     await store.addWorkspaceMember({ workspaceId, userId: cara.user.id, role: 'member' });
@@ -292,8 +292,8 @@ describe('workspace membership API', () => {
 
   it('refuses to remove a member who owns an open meeting in the workspace', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     const meeting = await meetings.create({
@@ -323,8 +323,8 @@ describe('workspace membership API', () => {
 
   it('refuses a membership change whose admin was demoted while the request was held', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'admin' });
 
@@ -373,8 +373,8 @@ describe('workspace membership API', () => {
 
   it('transfers a removed member’s scheduled meeting and refuses them host authority', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     const scheduled = await meetings.create({
@@ -409,7 +409,7 @@ describe('workspace membership API', () => {
 
   it('signs out everywhere closes a screen socket kept through a replaced session', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const live = await meetings.create({
       workspaceId,
@@ -434,8 +434,8 @@ describe('workspace membership API', () => {
 
   it('closes a demoted admin’s screen socket while leaving an owner’s own meeting alone', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'admin' });
     const live = await meetings.create({
@@ -466,8 +466,8 @@ describe('workspace membership API', () => {
     const { base, store, meetings } = await buildApp(async (roomName, userId) => {
       disconnects.push({ roomName, userId });
     });
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     const live = await meetings.create({
@@ -507,8 +507,8 @@ describe('workspace membership API', () => {
 
   it('takes removed members out of the workspace at once: minutes and live sockets', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
 
@@ -565,8 +565,8 @@ describe('workspace membership API', () => {
 
   it('keeps a removed member’s name on the history they already wrote', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
     const ended = await meetings.create({

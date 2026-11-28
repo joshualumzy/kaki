@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Pool } from 'pg';
-import { isObject, MEETING_ENDED_MESSAGE } from '@kaki/shared';
+import { MEETING_ENDED_MESSAGE } from '@kaki/shared';
 import type { ClientAudience } from '../core/audience';
-import { clientAddress, publicUrlIsHttps, type Principal } from '../http/access';
-import { readJsonBody, sendJson } from '../http/http';
-import { createAttemptLimiter } from '../http/attemptLimiter';
+import { publicUrlIsHttps, type Principal } from '../http/access';
+import { sendJson } from '../http/http';
 import { clearSessionCookie, readSessionCookie, SESSION_TTL_MS, sessionCookie } from './cookie';
 import {
   createGoogleSignIn,
@@ -13,7 +12,7 @@ import {
   sendAuthFailure,
   type GoogleSignIn,
 } from './google';
-import { hashPassword, hashToken, verifyPassword } from './password';
+import { hashToken } from './password';
 import { createPostgresAuthStore } from './postgres';
 import { ensureAuthSchema } from './schema';
 import type { AuthStore, SessionKind, SessionRecord } from './store';
@@ -103,34 +102,8 @@ export interface AuthOptions {
   secureCookies?: boolean;
   now?: () => number;
   log?: (message: string) => void;
-  /** Injectable password check, so tests can prove an unknown email still takes that path. */
-  verifyPassword?: typeof verifyPassword;
   /** The Google code flow; absent means `/api/auth/google/start` answers the setup message. */
   google?: GoogleSignIn;
-}
-
-const MAX_BODY_BYTES = 64_000;
-const LOGIN_FAILURE_LIMIT = 5;
-const LOGIN_WINDOW_MS = 60_000;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MAX_EMAIL_LENGTH = 254;
-const MAX_PASSWORD_LENGTH = 1024;
-
-const WRONG_CREDENTIALS = 'Email or password is incorrect.';
-
-type JsonObject = Record<string, unknown>;
-
-function normalizeEmail(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-function isEmail(value: string): boolean {
-  return value === 'demo' || (value.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(value));
-}
-
-function stringField(body: JsonObject, name: string): string | undefined {
-  const value = body[name];
-  return typeof value === 'string' ? value : undefined;
 }
 
 /**
@@ -160,20 +133,12 @@ export function createAuth({
   secureCookies = false,
   now = Date.now,
   log = () => undefined,
-  verifyPassword: verify = verifyPassword,
   google,
 }: AuthOptions): Auth {
   const sessionEndedHandlers = new Set<(sessionTokenHash: string, reason: SessionEndReason) => void>();
   const userEndedHandlers = new Set<(userId: string) => void>();
   let offeredRoles: () => readonly string[] = readOfferedRoles ?? (() => []);
   let meetingHost: MeetingHostCheck | undefined;
-  /** A real hash to check against when the email is unknown, so both paths cost the same. */
-  let dummyHash: Promise<string> | undefined;
-  const loginAttempts = createAttemptLimiter({
-    limit: LOGIN_FAILURE_LIMIT,
-    windowMs: LOGIN_WINDOW_MS,
-    now,
-  });
 
   async function currentSession(request: IncomingMessage): Promise<SessionRecord | undefined> {
     const token = readSessionCookie(request);
@@ -241,18 +206,6 @@ export function createAuth({
     };
   }
 
-  async function startSession(
-    response: ServerResponse,
-    kind: SessionKind,
-    role: string | null,
-    code: string | null,
-    meetingId: string | null = null,
-  ): Promise<void> {
-    const token = randomBytes(32).toString('base64url');
-    await store.createSession(sessionRecord(token, kind, role, code, meetingId));
-    response.setHeader('set-cookie', sessionCookie(token, secureCookies));
-  }
-
   async function enterSeat(
     request: IncomingMessage,
     response: ServerResponse,
@@ -296,74 +249,6 @@ export function createAuth({
     response.setHeader('set-cookie', sessionCookie(token, secureCookies));
     if (existing !== undefined) notifySessionEnded(existing.tokenHash, 'replaced');
     return true;
-  }
-
-  async function handleLogin(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const parsed = await readJsonBody(request, MAX_BODY_BYTES);
-    if (!parsed.ok) {
-      sendJson(response, 400, { error: parsed.error });
-      return;
-    }
-    if (!isObject(parsed.value)) {
-      sendJson(response, 400, { error: 'Body must be a JSON object' });
-      return;
-    }
-
-    const rawEmail = stringField(parsed.value, 'email');
-    const password = stringField(parsed.value, 'password');
-
-    if (rawEmail === undefined || rawEmail.trim() === '') {
-      sendJson(response, 400, { error: 'Enter your email address.' });
-      return;
-    }
-    const email = normalizeEmail(rawEmail);
-    if (!isEmail(email)) {
-      sendJson(response, 400, { error: 'Enter a valid email address.' });
-      return;
-    }
-    if (password === undefined || password.trim() === '') {
-      sendJson(response, 400, { error: 'Enter your password.' });
-      return;
-    }
-    if (password.length > MAX_PASSWORD_LENGTH) {
-      sendJson(response, 400, { error: 'That password is too long.' });
-      return;
-    }
-
-    const key = `${clientAddress(request)}|${email}`;
-    if (loginAttempts.isLimited(key)) {
-      sendJson(response, 429, {
-        error: 'Too many sign-in attempts. Wait a minute and try again.',
-      });
-      return;
-    }
-
-    const user = await store.findUserByEmail(email);
-    // An unknown email still pays for a real scrypt check, so its timing does not reveal that it is unknown.
-    dummyHash ??= hashPassword(randomBytes(16).toString('hex'));
-    const passwordMatches = await verify(password, user?.passwordHash ?? (await dummyHash));
-
-    if (user === undefined || !passwordMatches) {
-      loginAttempts.recordFailure(key);
-      sendJson(response, 401, { error: WRONG_CREDENTIALS });
-      return;
-    }
-
-    loginAttempts.clear(key);
-    const existing = await currentSession(request);
-    if (existing === undefined) {
-      await startSession(response, 'host', null, null);
-    } else {
-      // Signing in again retires the previous session and keeps the seat it was holding.
-      const token = randomBytes(32).toString('base64url');
-      await store.replaceSession({
-        session: sessionRecord(token, 'host', existing.role, null, existing.meetingId),
-        replaces: existing.tokenHash,
-      });
-      response.setHeader('set-cookie', sessionCookie(token, secureCookies));
-      notifySessionEnded(existing.tokenHash, 'replaced');
-    }
-    sendJson(response, 200, { kind: 'host' });
   }
 
   async function handleLogout(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -618,10 +503,6 @@ export function createAuth({
     async handleHttp(request, response) {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
 
-      if (request.method === 'POST' && path === '/api/auth/login') {
-        await handleLogin(request, response);
-        return true;
-      }
       if (request.method === 'POST' && path === '/api/auth/logout') {
         await handleLogout(request, response);
         return true;
@@ -707,7 +588,6 @@ export function createAuth({
     },
 
     async close() {
-      loginAttempts.clearAll();
       sessionEndedHandlers.clear();
       userEndedHandlers.clear();
       await store.close();
@@ -715,34 +595,15 @@ export function createAuth({
   };
 }
 
-/** Create the host account from env if it does not exist; never overwrite one. */
-async function bootstrapHostAccount(
-  store: AuthStore,
+/** Warn once at startup when the removed password host settings are still present. */
+export function warnDeprecatedHostSettings(
   env: NodeJS.ProcessEnv,
   log: (message: string) => void = (message) => console.log(message),
-): Promise<void> {
-  const rawEmail = env.KAKI_HOST_EMAIL?.trim();
-  const password = env.KAKI_HOST_PASSWORD;
-
-  if ((rawEmail === undefined || rawEmail === '') && (password === undefined || password === '')) {
-    return;
-  }
-  if (rawEmail === undefined || rawEmail === '' || password === undefined || password === '') {
-    throw new Error(
-      'kaki auth: set both KAKI_HOST_EMAIL and KAKI_HOST_PASSWORD, or neither of them.',
-    );
-  }
-
-  const email = normalizeEmail(rawEmail);
-  if (!isEmail(email)) {
-    throw new Error(`kaki auth: KAKI_HOST_EMAIL "${rawEmail}" is not a valid email address.`);
-  }
-
-  const existing = await store.findUserByEmail(email);
-  if (existing !== undefined) return;
-
-  await store.createUser({ email, passwordHash: await hashPassword(password) });
-  log(`kaki auth: created the host account ${email}`);
+): void {
+  if (env.KAKI_HOST_EMAIL === undefined && env.KAKI_HOST_PASSWORD === undefined) return;
+  log(
+    'kaki auth: KAKI_HOST_EMAIL / KAKI_HOST_PASSWORD are no longer used (password sign-in was removed); delete them from .env',
+  );
 }
 
 /** Session cookies need `Secure` whenever the public site is served over https. */
@@ -777,7 +638,6 @@ export async function createAuthFromEnv({
   try {
     await ensureAuthSchema(pool);
     const store = createPostgresAuthStore(pool);
-    await bootstrapHostAccount(store, env);
     const secureCookies = secureCookiesFromEnv(env);
     const google = createGoogleFromEnv(env, { store, secureCookies, now });
     if (google === undefined) {

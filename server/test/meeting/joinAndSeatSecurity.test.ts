@@ -1,11 +1,9 @@
-import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { defaultMeetingSetup, parseScenario, type Scenario } from '@kaki/shared';
 import { assertSafeBind, clientAddress } from '../../src/http/access';
 import { createApp, type KakiApp } from '../../src/app';
-import { createAuth, secureCookiesFromEnv, type AuthOptions } from '../../src/auth/module';
-import { hashPassword, hashToken } from '../../src/auth/password';
+import { createAuth, secureCookiesFromEnv } from '../../src/auth/module';
 import { createMemoryAuthStore, type AuthStore, type UserRecord } from '../../src/auth/store';
 import { createMeetingCodeSource, type MeetingCodeSource } from '../../src/meeting/meetingCode';
 import { projectScenario } from '../../src/meeting/scenarioProjection';
@@ -18,11 +16,9 @@ import {
   openRealMeeting,
   portOf,
   settle,
+  signInForTest,
   type TestMeeting,
 } from '../helpers';
-
-const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'correct-horse-battery';
 const MEETING_CODE = 'K7M2Q9';
 
 const transcriptEvent = {
@@ -45,21 +41,8 @@ function cookieFrom(response: Response): string {
   return pair;
 }
 
-async function signInGoogle(store: AuthStore, name: string): Promise<SignedIn> {
-  const email = `${randomUUID()}@example.com`;
-  const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
-  const token = randomUUID();
-  await store.createSession({
-    tokenHash: hashToken(token),
-    kind: 'user',
-    role: null,
-    meetingCode: null,
-    meetingId: null,
-    displayName: name,
-    userId: user.id,
-    expiresAt: new Date(Date.now() + 60_000),
-  });
-  return { user, cookie: `kaki_session=${token}` };
+function signInGoogle(store: AuthStore, name: string): Promise<SignedIn> {
+  return signInForTest(store, undefined, name);
 }
 
 function connect(
@@ -177,8 +160,6 @@ describe('security round 2', () => {
     roomRoster,
     code = MEETING_CODE,
     secureCookies,
-    withHost = true,
-    verifyPassword,
     rejoinGraceMs,
     rejoinPollMs,
     admissionReservationMs,
@@ -188,22 +169,16 @@ describe('security round 2', () => {
     roomRoster?: (roomName: string) => Promise<Array<{ name: string; role?: string }> | undefined>;
     code?: string;
     secureCookies?: boolean;
-    withHost?: boolean;
-    verifyPassword?: AuthOptions['verifyPassword'];
     rejoinGraceMs?: number;
     rejoinPollMs?: number;
     admissionReservationMs?: number;
   } = {}): Promise<{ app: KakiApp; store: AuthStore; meetingCode: MeetingCodeSource }> {
     const store = createMemoryAuthStore();
-    if (withHost) {
-      await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
-    }
     const meetingCode = createMeetingCodeSource(code);
     const auth = createAuth({
       store,
       offeredRoles: () => ['chef', 'cashier'],
       ...(secureCookies === undefined ? {} : { secureCookies }),
-      ...(verifyPassword === undefined ? {} : { verifyPassword }),
     });
     const app = track(
       await createApp({
@@ -241,7 +216,6 @@ describe('security round 2', () => {
     options: { serviceToken?: string } = {},
   ): Promise<{ app: KakiApp; store: AuthStore }> {
     const store = createMemoryAuthStore();
-    await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
     const auth = createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
     const app = track(
       await createTestApp({
@@ -264,7 +238,6 @@ describe('security round 2', () => {
       ...(options.workspaceId === undefined ? {} : { workspaceId: options.workspaceId }),
       ...(options.agenda === undefined ? {} : { agenda: options.agenda }),
     });
-    expect((await post(app, meetingPath(meeting, '/api/meeting/open'), {}, owner.cookie)).status).toBe(200);
     return { meeting, owner };
   }
 
@@ -429,10 +402,12 @@ describe('security round 2', () => {
     expect(secureCookiesFromEnv({ KAKI_PUBLIC_URL: 'http://kaki.example' })).toBe(false);
     expect(secureCookiesFromEnv({})).toBe(false);
 
-    const { app } = await authApp({ secureCookies: true });
-    const login = await post(app, '/api/auth/login', { email: HOST_EMAIL, password: HOST_PASSWORD });
-    expect(login.status).toBe(200);
-    expect(login.headers.get('set-cookie')).toContain('Secure');
+    const { app, store } = await authApp({ secureCookies: true });
+    const owner = await signInGoogle(store, 'Ada');
+    const meeting = await openRealMeeting(app, { ownerUserId: owner.user.id, title: 'Weekly planning' });
+    const joined = await post(app, meetingPath(meeting, '/join'), { name: 'Guest' });
+    expect(joined.status).toBe(200);
+    expect(joined.headers.get('set-cookie')).toContain('Secure');
   });
 
   it('keeps Mattermost Secure cookies when the public URL is https', async () => {
@@ -510,11 +485,5 @@ describe('security round 2', () => {
     expect((await get(app, meetingPath(meeting, `/api/mattermost/open?url=${outside}`))).status).toBe(400);
   });
 
-  it('runs a dummy password verification for an unknown email', async () => {
-    const verifyPassword = vi.fn(async () => false);
-    const { app } = await authApp({ withHost: false, verifyPassword });
-    const response = await post(app, '/api/auth/login', { email: 'nobody@example.com', password: 'a-guess' });
-    expect(response.status).toBe(401);
-    expect(verifyPassword).toHaveBeenCalledTimes(1);
-  });
+
 });

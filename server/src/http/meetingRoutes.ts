@@ -1,8 +1,7 @@
 import type { RoutedRoute } from './routeCall';
-import { handleLivekitToken, handleMeetingClose, handleMeetingCode, handleMeetingOpen, handleMeetingParticipants, handleMeetingStart, handleMeetingState } from './routes/meeting';
+import { handleLivekitToken, handleMeetingClose, handleMeetingCode, handleMeetingStart, handleMeetingState } from './routes/meeting';
 import { handleCalendarEvent, handleMattermostOpen, handleScenario, handleScenarioFull } from './routes/scenario';
 import { handleEmit, handleHumanLine, handleMeetingMemory, handleSettleTopic, handleSuggestTask } from './routes/runner';
-import { handleGetSetup, handleGetSetupTools, handleImportCalendar, handlePutSetup, handleSetupBlank, handleSetupToolTest } from './routes/setup';
 
 /**
  * Every route one meeting answers. The access check runs once, before any handler, and an unlisted
@@ -12,23 +11,15 @@ import { handleGetSetup, handleGetSetupTools, handleImportCalendar, handlePutSet
 export function buildMeetingRouteTable({ devRoutes }: { devRoutes: boolean }): RoutedRoute[] {
   const routes: RoutedRoute[] = [
     { method: 'GET', path: '/api/meeting/state', access: 'public', handle: handleMeetingState },
-    { method: 'GET', path: '/api/meeting/participants', access: 'host', handle: handleMeetingParticipants },
     { method: 'GET', path: '/api/meeting-code', access: 'host', handle: handleMeetingCode },
     { method: 'GET', path: '/api/runner/meeting-state', access: 'service', handle: handleMeetingState },
     { method: 'POST', path: '/api/livekit/token', access: 'public', handle: handleLivekitToken },
     { method: 'POST', path: '/api/meeting/start', access: 'host-or-practice', handle: handleMeetingStart },
-    { method: 'POST', path: '/api/meeting/open', access: 'host', handle: handleMeetingOpen },
     { method: 'POST', path: '/api/meeting/close', access: 'host', handle: handleMeetingClose },
     { method: 'GET', path: '/api/mattermost/open', access: 'session-or-practice', handle: handleMattermostOpen },
     { method: 'GET', path: '/api/calendar/:id', access: 'public', handle: handleCalendarEvent },
     { method: 'GET', path: '/api/scenario', access: 'public', handle: handleScenario },
     { method: 'GET', path: '/api/scenario/full', access: 'service', handle: handleScenarioFull },
-    { method: 'GET', path: '/api/setup', access: 'session', handle: handleGetSetup },
-    { method: 'GET', path: '/api/setup/tools', access: 'host', handle: handleGetSetupTools },
-    { method: 'POST', path: '/api/setup/tools/:kind/test', access: 'host', handle: handleSetupToolTest },
-    { method: 'PUT', path: '/api/setup', access: 'host', handle: handlePutSetup },
-    { method: 'POST', path: '/api/setup/blank', access: 'host', handle: handleSetupBlank },
-    { method: 'POST', path: '/api/setup/import-calendar', access: 'host', handle: handleImportCalendar },
     { method: 'POST', path: '/api/runner/emit', access: 'service', handle: handleEmit },
     { method: 'POST', path: '/api/runner/human-line', access: 'service', handle: handleHumanLine },
     { method: 'POST', path: '/api/runner/suggest-task', access: 'service', handle: handleSuggestTask },

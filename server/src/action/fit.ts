@@ -1,5 +1,4 @@
 import {
-  ACTION_KIND_LABELS,
   errorMessage,
   isActionKind,
   type ActionFit,
@@ -187,9 +186,4 @@ export function createFitModule({ llm, timeoutMs = DEFAULT_TIMEOUT_MS }: FitModu
       };
     },
   };
-}
-
-/** The short label for a fit kind, for logs and tests. */
-export function fitLabel(kind: ActionKind | undefined): string {
-  return kind === undefined ? 'none' : ACTION_KIND_LABELS[kind];
 }

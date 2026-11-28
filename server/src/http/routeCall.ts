@@ -81,8 +81,6 @@ export interface RequestContext {
   meetingCodeLookupAttempts?: AttemptLimiter;
   /** Paid model requests for Tell Kaki, per account and address, owned by the app. */
   tellKakiAttempts?: AttemptLimiter;
-  /** Paid calendar reads for agenda import, per account and address, owned by the app. */
-  agendaFromCalendarAttempts?: AttemptLimiter;
   /** Calendar picker reads, per account only, owned by the app. */
   calendarReadAttempts?: AttemptLimiter;
   /** Practice-room opens per client address, so a cookie-clearing loop cannot hold every room. */
@@ -113,7 +111,6 @@ export interface RequestContext {
   /** The server's view of idleness, read by the VM's loopback-only `/idle` route. */
   idle: IdleTracker;
   calendar?: CalendarSettings;
-  calendarFetch?: typeof fetch;
   actionTools: ActionToolOptions;
   roomRoster: RoomRoster;
   /** The one code the second person and phone sign-in need; renewed with the meeting (or fixed by KAKI_MEETING_CODE). */

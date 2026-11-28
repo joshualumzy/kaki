@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { KakiApp } from '../../src/app';
-import { createAuth } from '../../src/auth/module';
-import { hashPassword, hashToken, verifyPassword } from '../../src/auth/password';
+import { createAuth, warnDeprecatedHostSettings } from '../../src/auth/module';
+import { hashToken } from '../../src/auth/password';
 import { createMemoryAuthStore, type AuthStore, type UserRecord } from '../../src/auth/store';
-import { createTestApp, meetingUrl, openRealMeeting, portOf, waitFor, type TestMeeting } from '../helpers';
-
-const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'correct-horse-battery';
+import { createTestApp, meetingUrl, openRealMeeting, portOf, signInForTest, waitFor, type TestMeeting } from '../helpers';
 
 interface OpenSocket {
   ws: WebSocket;
@@ -64,22 +61,26 @@ function connect(
   });
 }
 
-async function signInGoogle(store: AuthStore, name: string): Promise<SignedIn> {
-  const email = `${randomUUID()}@example.com`;
-  const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
-  const token = randomUUID();
-  await store.createSession({
-    tokenHash: hashToken(token),
-    kind: 'user',
-    role: null,
-    meetingCode: null,
-    meetingId: null,
-    displayName: name,
-    userId: user.id,
-    expiresAt: new Date(Date.now() + 60_000),
-  });
-  return { user, cookie: `kaki_session=${token}` };
+function signInGoogle(store: AuthStore, name: string): Promise<SignedIn> {
+  return signInForTest(store, undefined, name);
 }
+
+describe('deprecated password host settings', () => {
+  it('warns once at startup when either KAKI_HOST variable is set, and keeps going', () => {
+    const log = vi.fn();
+    const warning =
+      'kaki auth: KAKI_HOST_EMAIL / KAKI_HOST_PASSWORD are no longer used (password sign-in was removed); delete them from .env';
+
+    warnDeprecatedHostSettings({}, log);
+    expect(log).not.toHaveBeenCalled();
+
+    warnDeprecatedHostSettings({ KAKI_HOST_EMAIL: 'host@example.com' }, log);
+    expect(log).toHaveBeenCalledWith(warning);
+
+    warnDeprecatedHostSettings({ KAKI_HOST_PASSWORD: 'secret' }, log);
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('auth', () => {
   let app: KakiApp;
@@ -89,7 +90,6 @@ describe('auth', () => {
 
   beforeEach(async () => {
     store = createMemoryAuthStore();
-    await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
     const auth = createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
     app = await createTestApp({ auth, serviceToken: 'runner-secret' });
     port = portOf(app);
@@ -122,8 +122,6 @@ describe('auth', () => {
   async function openMeeting(): Promise<{ meeting: TestMeeting; owner: SignedIn }> {
     const owner = await signInGoogle(store, 'Ada');
     const meeting = await openRealMeeting(app, { ownerUserId: owner.user.id, title: 'Weekly planning' });
-    const opened = await post(meetingUrl(app, meeting.id, '/api/meeting/open').replace(`http://127.0.0.1:${port}`, ''), {}, owner.cookie);
-    expect(opened.status).toBe(200);
     return { meeting, owner };
   }
 
@@ -147,75 +145,6 @@ describe('auth', () => {
   function pathFor(meeting: TestMeeting, path: string): string {
     return meetingUrl(app, meeting.id, path).replace(`http://127.0.0.1:${port}`, '');
   }
-
-  it('hashes passwords with a random salt and verifies them', async () => {
-    const first = await hashPassword('hunter2');
-    const second = await hashPassword('hunter2');
-
-    expect(first).not.toBe(second);
-    expect(first).not.toContain('hunter2');
-    expect(await verifyPassword('hunter2', first)).toBe(true);
-    expect(await verifyPassword('hunter3', first)).toBe(false);
-    expect(await verifyPassword('hunter2', 'not-a-hash')).toBe(false);
-    expect(await verifyPassword('hunter2', `${first}00`)).toBe(false);
-  });
-
-  it('validates the login form and never reveals whether the email exists', async () => {
-    const emptyEmail = await post('/api/auth/login', { email: '', password: 'x' });
-    expect(emptyEmail.status).toBe(400);
-    expect(await emptyEmail.json()).toEqual({ error: 'Enter your email address.' });
-
-    const badEmail = await post('/api/auth/login', { email: 'nope', password: 'x' });
-    expect(badEmail.status).toBe(400);
-    expect(await badEmail.json()).toEqual({ error: 'Enter a valid email address.' });
-
-    const emptyPassword = await post('/api/auth/login', { email: HOST_EMAIL, password: '' });
-    expect(emptyPassword.status).toBe(400);
-    expect(await emptyPassword.json()).toEqual({ error: 'Enter your password.' });
-
-    const unknown = await post('/api/auth/login', {
-      email: 'nobody@example.com',
-      password: HOST_PASSWORD,
-    });
-    const wrong = await post('/api/auth/login', { email: HOST_EMAIL, password: 'wrong' });
-
-    expect(unknown.status).toBe(401);
-    expect(wrong.status).toBe(401);
-    const unknownBody = await unknown.json();
-    const wrongBody = await wrong.json();
-    expect(unknownBody).toEqual(wrongBody);
-    expect(wrongBody).toEqual({ error: 'Email or password is incorrect.' });
-  });
-
-  it('signs a host in, remembers them and clears the session on logout', async () => {
-    const login = await post('/api/auth/login', { email: HOST_EMAIL, password: HOST_PASSWORD });
-    expect(login.status).toBe(200);
-    const setCookie = login.headers.get('set-cookie') ?? '';
-    expect(setCookie).toContain('kaki_session=');
-    expect(setCookie).toContain('HttpOnly');
-    expect(setCookie).toContain('SameSite=Lax');
-    expect(setCookie).toContain('Max-Age=43200');
-    expect(setCookie).not.toContain('Secure');
-
-    const cookie = cookieFrom(login);
-    if (cookie === undefined) throw new Error('Login did not set a cookie');
-
-    const me = await get('/api/auth/me', cookie);
-    expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ kind: 'host', authEnabled: true });
-
-    const anonymous = await get('/api/auth/me');
-    expect(anonymous.status).toBe(200);
-    expect(await anonymous.json()).toEqual({ authEnabled: true, kind: null });
-
-    const logout = await post('/api/auth/logout', {}, cookie);
-    expect(logout.status).toBe(200);
-    expect(logout.headers.get('set-cookie')).toContain('Max-Age=0');
-
-    const afterLogout = await get('/api/auth/me', cookie);
-    expect(afterLogout.status).toBe(200);
-    expect(await afterLogout.json()).toEqual({ authEnabled: true, kind: null });
-  });
 
   it('signs out every session of the account and clears this browser', async () => {
     const user = await signInGoogle(store, 'Ada');
@@ -243,31 +172,6 @@ describe('auth', () => {
       expect(after.status).toBe(200);
       expect(await after.json()).toEqual({ authEnabled: true, kind: null });
     }
-  });
-
-  it('rate-limits five login failures per minute per address and email', async () => {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await post('/api/auth/login', {
-        email: 'limited@example.com',
-        password: 'wrong',
-      });
-      expect(response.status).toBe(401);
-    }
-
-    const limited = await post('/api/auth/login', {
-      email: 'limited@example.com',
-      password: 'wrong',
-    });
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({
-      error: 'Too many sign-in attempts. Wait a minute and try again.',
-    });
-
-    const otherEmail = await post('/api/auth/login', {
-      email: 'free@example.com',
-      password: 'wrong',
-    });
-    expect(otherEmail.status).toBe(401);
   });
 
   it('shows the meeting code to the host only', async () => {

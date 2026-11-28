@@ -434,43 +434,6 @@ export async function handleMeetingStart(call: RouteCall): Promise<void> {
   return;
 }
 
-/** Opens the team meeting from the current draft and blocks practice until it ends. */
-export async function handleMeetingOpen(call: RouteCall): Promise<void> {
-  const { response, context } = call;
-  // A visitor's own practice never becomes a real meeting.
-  if (context.perVisitorPractice) {
-    sendJson(response, 409, { error: 'There is no team meeting room open to open here.' });
-    return;
-  }
-  // The owner opens the team meeting: the current draft is its plan. Serialized with joins and
-  // Start so an admission cannot slip in between the checks and the commit.
-  const outcome = await context.admit(async () => {
-    const phase = context.session.phase();
-    if (phase === 'starting') {
-      return { status: 409, body: { error: 'The meeting is starting; try again in a moment.', retryable: true } };
-    }
-    if (phase === 'running' && !context.session.abandoned()) {
-      return {
-        status: 409,
-        body: { error: 'This meeting has already started. It cannot be opened again until it ends.' },
-      };
-    }
-    // An ended or abandoned meeting is consumed by opening the next one.
-    if (phase === 'ended' || (phase === 'running' && context.session.abandoned())) {
-      context.session.reset();
-    }
-    // A reset clears the journey; opening the room makes it a real meeting again.
-    context.session.setKind('real');
-    // Freeze the plan people may see from now on: later draft edits are the next meeting's.
-    context.captureLobbySnapshot();
-    context.runnerStateChanged();
-    context.scheduleSave();
-    return { status: 200, body: { kind: 'real', phase: context.session.phase() } };
-  });
-  sendJson(response, outcome.status, outcome.body);
-  return;
-}
-
 /** Closes an unstarted team room, or an ended one under review, and frees the server for practice. */
 export async function handleMeetingClose(call: RouteCall): Promise<void> {
   const { response, context } = call;
@@ -503,16 +466,6 @@ export async function handleMeetingCode(call: RouteCall): Promise<void> {
   // The meeting code is owner-only, whether or not sign-in is configured: the owner's lobby and
   // the shared screen need it in both modes, and the access check above already enforced it.
   sendJson(response, 200, { code: context.meetingCode.value });
-  return;
-}
-
-/** Returns the people currently holding seats, for the owner only. */
-export async function handleMeetingParticipants(call: RouteCall): Promise<void> {
-  const { response, context } = call;
-  // Who has joined is owner-only: the public state must not expose participant names.
-  sendJson(response, 200, {
-    participants: context.session.holders().map((holder) => ({ name: holder.name, seat: holder.seat })),
-  });
   return;
 }
 

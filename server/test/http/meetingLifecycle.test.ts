@@ -19,7 +19,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -75,9 +75,9 @@ const past = (): string => new Date(Date.now() - 60 * 60_000).toISOString();
 describe('meeting lifecycle API', () => {
   it('lets the owner or an admin edit a scheduled meeting, but not an ordinary member', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
-    const admin = await signIn(store, 'Admin');
-    const member = await signIn(store, 'Member');
+    const owner = await signInAs(store, 'Owner');
+    const admin = await signInAs(store, 'Admin');
+    const member = await signInAs(store, 'Member');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: admin.user.id, role: 'admin' });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: member.user.id, role: 'member' });
@@ -131,8 +131,8 @@ describe('meeting lifecycle API', () => {
 
   it('refuses an agenda owner who is not in the workspace', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
-    const outsider = await signIn(store, 'Outsider');
+    const owner = await signInAs(store, 'Owner');
+    const outsider = await signInAs(store, 'Outsider');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const meeting = await meetings.create({
       workspaceId: team.workspace.id,
@@ -155,7 +155,7 @@ describe('meeting lifecycle API', () => {
 
   it('reschedules only into the future, and only a scheduled meeting', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const meeting = await meetings.create({
       workspaceId: team.workspace.id,
@@ -202,7 +202,7 @@ describe('meeting lifecycle API', () => {
 
   it('turns an early-started scheduled meeting open, so it can no longer be edited or cancelled', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const meeting = await meetings.create({
       workspaceId: team.workspace.id,
@@ -244,8 +244,8 @@ describe('meeting lifecycle API', () => {
 
   it('cancels a scheduled meeting and takes its row and seat claim with it', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
-    const member = await signIn(store, 'Member');
+    const owner = await signInAs(store, 'Owner');
+    const member = await signInAs(store, 'Member');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: member.user.id, role: 'member' });
     const meeting = await meetings.create({
@@ -290,9 +290,9 @@ describe('meeting lifecycle API', () => {
 
   it('refuses to cancel an open meeting but ends it from the list', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
-    const admin = await signIn(store, 'Admin');
-    const member = await signIn(store, 'Member');
+    const owner = await signInAs(store, 'Owner');
+    const admin = await signInAs(store, 'Admin');
+    const member = await signInAs(store, 'Member');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: admin.user.id, role: 'admin' });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: member.user.id, role: 'member' });
@@ -320,7 +320,7 @@ describe('meeting lifecycle API', () => {
 
   it('will not end a scheduled meeting and says to cancel it instead', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const meeting = await meetings.create({
       workspaceId: team.workspace.id,
@@ -342,7 +342,7 @@ describe('meeting lifecycle API', () => {
 
   it('keeps the pace chosen when the meeting was created', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const pace = { quietCheckAfter: 90, comingUpBefore: 45 };
 
@@ -358,7 +358,7 @@ describe('meeting lifecycle API', () => {
 
   it('shows a past scheduled meeting as not started and counts each meeting’s to-dos', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const overdue = await meetings.create({
       workspaceId: team.workspace.id,
@@ -399,7 +399,7 @@ describe('meeting lifecycle API', () => {
 
   it('keeps an overdue meeting that never started editable and cancellable', async () => {
     const { base, store, meetings } = await buildApp();
-    const owner = await signIn(store, 'Owner');
+    const owner = await signInAs(store, 'Owner');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     const overdue = await meetings.create({
       workspaceId: team.workspace.id,

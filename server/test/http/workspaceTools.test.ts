@@ -36,7 +36,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -185,7 +185,7 @@ describe('workspace tools API', () => {
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const { base } = await buildApp(store, workspaceTools);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
 
@@ -251,7 +251,7 @@ describe('workspace tools API', () => {
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const { base } = await buildApp(store, workspaceTools);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const ownMailbox = await mailboxServer();
     const attackerMailbox = await mailboxServer();
@@ -289,7 +289,7 @@ describe('workspace tools API', () => {
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const { base } = await buildApp(store, workspaceTools);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
     const settings = { url: mattermost.url, team: 'kopitiam', channel: 'launch' };
@@ -323,7 +323,7 @@ describe('workspace tools API', () => {
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore(), async (input) => {
       calls.push({ workspaceId: input.workspaceId, kind: input.kind });
     });
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
 
@@ -341,7 +341,7 @@ describe('workspace tools API', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore());
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
 
@@ -359,7 +359,7 @@ describe('workspace tools API', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore());
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const gitea = await giteaServer();
 
@@ -382,7 +382,7 @@ describe('workspace tools API', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore());
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
     const logged: string[] = [];
@@ -412,7 +412,7 @@ describe('workspace tools API', () => {
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const { base } = await buildApp(store, workspaceTools);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const calendar = await calendarServer();
     const expected = `Basic ${Buffer.from('cal-user:cal-secret').toString('base64')}`;
@@ -469,11 +469,11 @@ describe('workspace tools API', () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore());
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspaceId = await createTeam(base, ada.cookie);
     await store.addWorkspaceMember({ workspaceId, userId: ben.user.id, role: 'member' });
-    const outsider = await signIn(store, 'Cara');
+    const outsider = await signInAs(store, 'Cara');
 
     const sample = await request(base, `/api/workspaces/${SAMPLE_WORKSPACE_ID}/tools`, {
       cookie: ada.cookie,
@@ -498,7 +498,7 @@ describe('workspace tools API', () => {
     vi.stubEnv('KAKI_SECRET_KEY', '');
     const store = createMemoryAuthStore();
     const { base } = await buildApp(store, createMemoryWorkspaceToolStore());
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
 
@@ -519,7 +519,7 @@ describe('workspace tools API', () => {
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const { base } = await buildApp(store, workspaceTools);
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspaceId = await createTeam(base, ada.cookie);
     const mattermost = await mattermostServer();
     const settings = { url: mattermost.url, team: 'kopitiam', channel: 'launch' };

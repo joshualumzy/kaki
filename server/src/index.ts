@@ -2,7 +2,7 @@
 import './env';
 import { calendarFromEnv, logMissingActionConfig } from './action';
 import { createApp } from './app';
-import { createAuthFromEnv } from './auth/module';
+import { createAuthFromEnv, warnDeprecatedHostSettings } from './auth/module';
 import { loadScenario } from './core/loadScenario';
 import { createMeetingPersistenceFromEnv } from './persist/persistence';
 import { Pool } from 'pg';
@@ -20,6 +20,7 @@ import { createPostgresTaskCalendarEventStore } from './meeting/taskCalendarEven
 logMissingActionConfig();
 logMissingSecretKey();
 assertLlmEnv();
+warnDeprecatedHostSettings(process.env);
 
 // A stray rejected promise must never take the server down: log it loudly and keep serving.
 process.on('unhandledRejection', (reason) => {

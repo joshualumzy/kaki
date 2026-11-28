@@ -19,9 +19,6 @@ import type { TaskCalendarLifecycle } from '../meeting/taskCalendarEvents';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const CONNECTION_MESSAGE = 'The calendar is not connected for this workspace.';
 
-/** The setup message shown when the calendar action has no CalDAV address. */
-export const CALENDAR_CONFIG_MESSAGE = 'The calendar is not configured: set CALDAV_URL';
-
 /** The local mock CalDAV server (Radicale) and where people open an event; built from the environment. */
 export interface CalendarSettings {
   /** Radicale's address, e.g. http://127.0.0.1:5232 */

@@ -21,7 +21,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -114,7 +114,7 @@ function fakeRequest(cookie: string): IncomingMessage {
 describe('meetings API', () => {
   it('creates a meeting, returns its link, and publishes only its public info', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Kitchen team', createdBy: ada.user.id });
 
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, '  Weekly planning  ');
@@ -136,7 +136,7 @@ describe('meetings API', () => {
 
   it('keeps the owner browser time zone with the meeting and ignores an invalid one', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
 
     const created = await request(base, '/api/meetings', {
@@ -189,9 +189,9 @@ describe('meetings API', () => {
 
   it('tells the link an ended meeting is over and points only its members at the notes', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
-    const outsider = await signIn(store, 'Outsider');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
+    const outsider = await signInAs(store, 'Outsider');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: ben.user.id, role: 'member' });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Weekly planning');
@@ -218,7 +218,7 @@ describe('meetings API', () => {
 
   it('marks a future meeting as scheduled and leaves a past one not started', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
 
     const future = await createMeeting(
@@ -249,8 +249,8 @@ describe('meetings API', () => {
 
   it('allows the sample workspace but refuses non-members, bad titles and bad dates', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
 
     const sample = await request(base, '/api/meetings', {
@@ -295,23 +295,23 @@ describe('meetings API', () => {
 
   it('makes the owner and a workspace admin host, but not an ordinary member', async () => {
     const { base, store } = await buildApp();
-    const owner = await signIn(store, 'Owner');
-    const admin = await signIn(store, 'Admin');
-    const member = await signIn(store, 'Member');
+    const owner = await signInAs(store, 'Owner');
+    const admin = await signInAs(store, 'Admin');
+    const member = await signInAs(store, 'Member');
     const team = await store.createWorkspace({ name: 'Team', createdBy: owner.user.id });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: admin.user.id, role: 'admin' });
     await store.addWorkspaceMember({ workspaceId: team.workspace.id, userId: member.user.id, role: 'member' });
     const meeting = await createMeeting(base, owner.cookie, team.workspace.id, 'Meeting');
 
-    const participants = `/api/meetings/${meeting.id}/meeting/participants`;
-    expect((await request(base, participants, { cookie: owner.cookie })).status).toBe(200);
-    expect((await request(base, participants, { cookie: admin.cookie })).status).toBe(200);
-    expect((await request(base, participants, { cookie: member.cookie })).status).toBe(403);
+    const hostOnly = `/api/meetings/${meeting.id}/meeting-code`;
+    expect((await request(base, hostOnly, { cookie: owner.cookie })).status).toBe(200);
+    expect((await request(base, hostOnly, { cookie: admin.cookie })).status).toBe(200);
+    expect((await request(base, hostOnly, { cookie: member.cookie })).status).toBe(403);
   });
 
   it('gives a guest a cookie for one meeting only', async () => {
     const { base, store, auth } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meetingA = await createMeeting(base, ada.cookie, team.workspace.id, 'A');
     const meetingB = await createMeeting(base, ada.cookie, team.workspace.id, 'B');
@@ -332,16 +332,16 @@ describe('meetings API', () => {
       guestId: expect.any(String),
     });
     expect(await auth.resolvePrincipal(fakeRequest(cookie!), meetingB.id)).toBeUndefined();
-    // A guest does not reach the meeting's owner setup either.
+    // A guest does not reach the meeting's owner routes either.
     expect(
-      (await request(base, `/api/meetings/${meetingA.id}/setup`, { cookie: cookie! })).status,
-    ).toBe(401);
+      (await request(base, `/api/meetings/${meetingA.id}/meeting-code`, { cookie: cookie! })).status,
+    ).toBe(403);
   });
 
   it('lets a signed-in user join without a name and without a guest session', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
 
@@ -356,7 +356,7 @@ describe('meetings API', () => {
 
   it('rejects an empty or overlong guest name', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
 
@@ -376,7 +376,7 @@ describe('meetings API', () => {
 
   it('does not count successful guest joins against the limiter', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
 
@@ -409,7 +409,7 @@ describe('meetings API', () => {
 
   it('finds an open meeting by its code, and answers 404 plainly for a wrong or ended one', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Kitchen team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Weekly planning');
 
@@ -442,7 +442,7 @@ describe('meetings API', () => {
 
   it('does not let a good guest join reset the wrong-code budget', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
 
@@ -464,7 +464,7 @@ describe('meetings API', () => {
     process.env.KAKI_MEETING_CODE = 'PINNED';
     try {
       const { base, store } = await buildApp();
-      const ada = await signIn(store, 'Ada');
+      const ada = await signInAs(store, 'Ada');
       const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
       const registry = apps[apps.length - 1]!.registry;
       const first = await createMeeting(base, ada.cookie, team.workspace.id, 'One');
@@ -483,8 +483,8 @@ describe('meetings API', () => {
 
   it('lets the owner of an ended sample-workspace meeting read its minutes, and no one else', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const meeting = await createMeeting(base, ada.cookie, SAMPLE_WORKSPACE_ID, 'Sample chat');
     await meetings.markEnded!(meeting.id, new Date().toISOString());
     await meetings.saveMinutes!(meeting.id, { minutes: 'We agreed.', todos: [] });
@@ -519,7 +519,7 @@ describe('meetings API', () => {
 
   it('caps how many real meetings one owner keeps open at once, and frees a slot when one is unloaded', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const first = await createMeeting(base, ada.cookie, team.workspace.id, 'One');
     const second = await createMeeting(base, ada.cookie, team.workspace.id, 'Two');
@@ -543,7 +543,7 @@ describe('meetings API', () => {
 
   it('does not count practice meetings against the daily real-meeting cap', async () => {
     const { base, store } = await buildApp({ maxMeetingsPerDay: 2 });
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
 
     // Signed-in practice rooms are stored with Ada's owner id and kind 'practice'.
@@ -564,8 +564,8 @@ describe('meetings API', () => {
 
   it('caps how many meetings one owner creates in a day, without limiting another owner', async () => {
     const { base, store } = await buildApp({ maxMeetingsPerDay: 2 });
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     await createMeeting(base, ada.cookie, team.workspace.id, 'One');
     await createMeeting(base, ada.cookie, team.workspace.id, 'Two');
@@ -592,7 +592,7 @@ describe('meetings API', () => {
 
   it('opens the shared demo Mattermost sign-in only in the sample workspace', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Real work');
     const target = encodeURIComponent('http://mattermost.test/kopitiam/channels/town-square');
@@ -610,7 +610,7 @@ describe('meetings API', () => {
 
   it('refuses a guest join for an ended meeting without giving a name cookie', async () => {
     const { base, store, meetings } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
     const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Weekly planning');
     await meetings.markEnded!(meeting.id, new Date().toISOString());

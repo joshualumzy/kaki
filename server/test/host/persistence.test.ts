@@ -20,6 +20,8 @@ import {
   meetingUrl,
   portOf,
   realModulesWith,
+  setDraftForTest,
+  setupForTest,
   waitFor,
   waitForEvent,
   type TestAppWithMeeting,
@@ -232,18 +234,13 @@ function meetingStateUrl(app: TestAppWithMeeting, path: string): string {
   return meetingUrl(app, app.meetingId, path);
 }
 
-async function readSetup(app: TestAppWithMeeting): Promise<MeetingSetup> {
-  const response = await fetch(meetingStateUrl(app, '/api/setup'));
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { setup: MeetingSetup }).setup;
+function readSetup(app: TestAppWithMeeting): MeetingSetup {
+  return setupForTest(app);
 }
 
-async function putSetup(app: TestAppWithMeeting, setup: MeetingSetup): Promise<Response> {
-  return fetch(meetingStateUrl(app, '/api/setup'), {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(setup),
-  });
+function putSetup(app: TestAppWithMeeting, setup: MeetingSetup): Promise<Response> {
+  setDraftForTest(app, setup);
+  return Promise.resolve(new Response(null, { status: 200 }));
 }
 
 function editedSetup(setup: MeetingSetup): MeetingSetup {

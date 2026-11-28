@@ -158,25 +158,24 @@ describe.skipIf(connectionString === undefined)('postgres meeting persistence th
       const instance = await app.registry.get(row.id);
       if (instance === undefined) throw new Error(`the real meeting ${row.id} did not load`);
 
-      // A team meeting is joinable only once the owner has opened it.
-      expect((await request('/api/meeting/open', 'POST')).status).toBe(200);
       const joined = await request('/api/livekit/token', 'POST', {
         participantName: 'Ada',
         participantRole: 'chef',
       });
       expect(joined.status).toBe(200);
-      const setupA = (await (await request('/api/setup')).json()) as { setup: MeetingSetup };
-      const baseRoleId = setupA.setup.roles[0]?.id ?? 'everyone';
+      const baseRoleId = instance.session.draft().roles[0]?.id ?? 'everyone';
       const draftA: MeetingSetup = {
-        ...setupA.setup,
+        ...instance.session.draft(),
         title: 'Meeting A',
         agenda: [{ id: 'agenda-1', title: 'Prep', minutes: 5, ownerRoleId: baseRoleId }],
       };
-      expect((await request('/api/setup', 'PUT', draftA)).status).toBe(200);
+      instance.session.setDraft(draftA);
+      first.scheduleSave();
       expect((await request('/api/meeting/start', 'POST')).status).toBe(200);
       instance.session.end();
       const draftB: MeetingSetup = { ...draftA, title: 'Meeting B' };
-      expect((await request('/api/setup', 'PUT', draftB)).status).toBe(200);
+      instance.session.setDraft(draftB);
+      first.scheduleSave();
       await first.flush();
       const frozen = await store.load();
       expect(frozen?.phase).toBe('ended');
@@ -188,9 +187,9 @@ describe.skipIf(connectionString === undefined)('postgres meeting persistence th
 
       const second = createMeetingPersistence({ store, saved: await store.load(), log: () => undefined });
       app = await startApp(second);
-      const restoredSetup = (await (await request('/api/setup')).json()) as { setup: MeetingSetup; started: boolean };
-      expect(restoredSetup.started).toBe(false);
-      expect(restoredSetup.setup.title).toBe('Meeting B');
+      const restored = await app.registry.get(row.id);
+      expect(restored?.session.phase()).toBe('lobby');
+      expect(restored?.session.draft().title).toBe('Meeting B');
       const state = (await (await request('/api/meeting/state')).json()) as { started: boolean };
       expect(state.started).toBe(false);
     } finally {

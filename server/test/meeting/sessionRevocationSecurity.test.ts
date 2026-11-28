@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { createApp, type CreateAppOptions, type KakiApp } from '../../src/app';
 import { createAuth } from '../../src/auth/module';
-import { hashPassword, hashToken } from '../../src/auth/password';
+import { hashToken } from '../../src/auth/password';
 import { createMemoryAuthStore, type AuthStore, type UserRecord } from '../../src/auth/store';
 import { createMeetingModule } from '../../src/host/meeting';
 import type { MeetingPersistence } from '../../src/persist/persistence';
@@ -21,8 +21,6 @@ import {
   type TestMeeting,
 } from '../helpers';
 
-const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'correct-horse-battery';
 
 type ConnectResult =
   | { ok: true; ws: WebSocket; closed: Promise<number> }
@@ -215,7 +213,6 @@ describe('security round 3', () => {
     } = {},
   ): Promise<{ app: KakiApp; store: AuthStore }> {
     const store = options.store ?? createMemoryAuthStore();
-    await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
     const auth =
       options.auth ?? createAuth({ store, offeredRoles: () => ['chef', 'cashier']});
     const app = track(
@@ -237,7 +234,6 @@ describe('security round 3', () => {
   ): Promise<{ meeting: TestMeeting; owner: SignedIn }> {
     const owner = await signInGoogle(store, 'Ada');
     const meeting = await openRealMeeting(app, { ownerUserId: owner.user.id, title: 'Weekly planning' });
-    expect((await post(app, meetingPath(meeting, '/api/meeting/open'), {}, owner.cookie)).status).toBe(200);
     return { meeting, owner };
   }
 

@@ -174,7 +174,6 @@ for (const kind of ['memory', 'postgres'] as const) {
         title: 'Weekly planning',
         agenda: [{ title: 'Prep', minutes: 5 }],
       });
-      expect((await request(meetingPath(meeting, '/api/meeting/open'), 'POST', undefined, { cookie: owner.cookie })).status).toBe(200);
 
       // 1. Anonymous readers get a parser-valid public projection with no private material.
       const publicScenario = parseScenario(await (await request(meetingPath(meeting, '/api/scenario'))).json(), {
@@ -309,7 +308,7 @@ for (const kind of ['memory', 'postgres'] as const) {
       expect((await request('/api/auth/me', 'GET', undefined, { cookie: phone })).status).not.toBe(200);
 
       // The owner opens the next meeting's lobby before the browser reads its lifecycle.
-      expect((await request(meetingPath(meeting, '/api/meeting/open'), 'POST', {}, { cookie: host })).status).toBe(200);
+      meeting.session.setKind('real');
 
       // The browser needs only lifecycle identity and status; runner details stay service-only.
       for (const credentials of [{}, { cookie: host }]) {
@@ -345,7 +344,6 @@ describe('auth-off local demo compatibility', () => {
     const port = portOf(app);
     const base = `http://127.0.0.1:${port}`;
     const meeting = await openRealMeeting(app, { title: 'Local demo' });
-    expect((await fetch(`${base}${meetingPath(meeting, '/api/meeting/open')}`, { method: 'POST' })).status).toBe(200);
     const first = await fetch(`${base}${meetingPath(meeting, '/api/livekit/token')}`, { method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ participantName: 'Ada' }) });

@@ -1,7 +1,6 @@
-import { isObject, KOPITIAM_INVITE_UID, parseMeetingInvite } from '@kaki/shared';
+import { isObject } from '@kaki/shared';
 import { accountUserId, clientAddress } from '../access';
 import type { AttemptLimiter } from '../attemptLimiter';
-import { CALENDAR_CONFIG_MESSAGE, CalendarFetchError, fetchCalendarIcs } from '../../action/calendar';
 import {
   askTellKaki,
   TELL_KAKI_REPLY_MESSAGE,
@@ -67,45 +66,4 @@ export async function handleTellKaki(call: RouteCall): Promise<void> {
     console.error('kaki tell-kaki: the model failed', error);
     sendJson(response, 503, { error: TELL_KAKI_UNAVAILABLE_MESSAGE });
   }
-}
-
-export async function handleAgendaFromCalendar(call: RouteCall): Promise<void> {
-  const { response, context } = call;
-  if (rateLimited(call, context.agendaFromCalendarAttempts)) return;
-  if (context.calendar === undefined) {
-    sendJson(response, 503, { error: CALENDAR_CONFIG_MESSAGE });
-    return;
-  }
-
-  let ics: string;
-  try {
-    ics = await fetchCalendarIcs(context.calendar, context.calendarFetch);
-  } catch (error) {
-    if (error instanceof CalendarFetchError) {
-      sendJson(response, error.status, { error: error.message });
-    } else {
-      console.error('kaki agenda: calendar read failed', error);
-      sendJson(response, 502, { error: 'The calendar could not be read.' });
-    }
-    return;
-  }
-
-  const parsedInvite = parseMeetingInvite(ics, { uid: KOPITIAM_INVITE_UID, ignoreOwners: true });
-  if (!parsedInvite.ok) {
-    const missing = parsedInvite.errors.some((problem) => problem.field === 'invite');
-    sendJson(
-      response,
-      missing ? 404 : 422,
-      missing
-        ? { error: parsedInvite.errors[0]?.message ?? 'The calendar invite was not found.' }
-        : { error: 'The calendar invite agenda could not be read.', errors: parsedInvite.errors },
-    );
-    return;
-  }
-
-  const invite = parsedInvite.value;
-  sendJson(response, 200, {
-    title: invite.title,
-    agenda: invite.agenda.map((item) => ({ title: item.title, minutes: item.minutes })),
-  });
 }

@@ -34,7 +34,7 @@ function cookiePair(cookies: string[], name: string): string | undefined {
   return cookies.find((cookie) => cookie.startsWith(`${name}=`))?.split(';')[0];
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const user = await store.createGoogleUser({
     googleSub: randomUUID(),
     name,
@@ -162,9 +162,9 @@ async function build(): Promise<{ app: KakiApp; base: string; store: AuthStore; 
 describe('real meeting seats', () => {
   it('routes cue notes and retained notes only to their seat, including two people named Raj', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
-    const first = await signIn(store, 'Raj');
-    const second = await signIn(store, 'Raj');
+    const owner = await signInAs(store, 'Ada');
+    const first = await signInAs(store, 'Raj');
+    const second = await signInAs(store, 'Raj');
     const meeting = await app.registry.create({ workspaceId: 'workspace-1', ownerUserId: owner.userId,
       title: 'Cue privacy', agenda: [{ title: 'Budget', minutes: 10 }] });
     const ownerSeat = await seat(base, meeting.id, owner.cookie);
@@ -201,8 +201,8 @@ describe('real meeting seats', () => {
 
   it('withholds retained workspace facts when a seat reconnects after losing its membership', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
-    const member = await signIn(store, 'Raj');
+    const owner = await signInAs(store, 'Ada');
+    const member = await signInAs(store, 'Raj');
     const workspace = await store.createWorkspace({ name: 'Cue workspace', createdBy: owner.userId });
     await store.addWorkspaceMember({
       workspaceId: workspace.workspace.id,
@@ -278,7 +278,7 @@ describe('real meeting seats', () => {
 
   it('refuses the meeting owner’s reconnect after losing membership, while a member keeps the fact', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Owner workspace', createdBy: owner.userId });
     const meeting = await app.registry.create({
       workspaceId: workspace.workspace.id,
@@ -331,8 +331,8 @@ describe('real meeting seats', () => {
 
   it('withholds workspace facts from a live clear after a seat loses membership', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
-    const member = await signIn(store, 'Raj');
+    const owner = await signInAs(store, 'Ada');
+    const member = await signInAs(store, 'Raj');
     const workspace = await store.createWorkspace({ name: 'Cue workspace', createdBy: owner.userId });
     await store.addWorkspaceMember({
       workspaceId: workspace.workspace.id,
@@ -393,7 +393,7 @@ describe('real meeting seats', () => {
 
   it('starts from its own empty scenario, with no practice roles, briefing or AI colleagues', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -420,7 +420,7 @@ describe('real meeting seats', () => {
 
   it('keeps the owner as the chair and the same signed-in account after joining', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -449,7 +449,7 @@ describe('real meeting seats', () => {
 
   it('seats the owner and two guests who share a name, each under their own name', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -495,7 +495,7 @@ describe('real meeting seats', () => {
 
   it('keeps one holder per person when two same-named guests each refresh', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -522,7 +522,7 @@ describe('real meeting seats', () => {
 
   it('refuses a join with a stale guest cookie instead of seating it by name', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -545,7 +545,7 @@ describe('real meeting seats', () => {
 
   it('gives a refresh or rejoin the same seat back, for the owner and a guest', async () => {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -600,8 +600,8 @@ describe('real meeting seats', () => {
 
   it('keeps a real meeting’s guest and signed-in seats when the practice meeting’s code changes', async () => {
     const { app, base, store, meetingCode } = await build();
-    const owner = await signIn(store, 'Ada');
-    const member = await signIn(store, 'Ben');
+    const owner = await signInAs(store, 'Ada');
+    const member = await signInAs(store, 'Ben');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,
@@ -644,7 +644,7 @@ describe('real meeting speech lines', () => {
     ownerSeat: Awaited<ReturnType<typeof seat>>;
   }> {
     const { app, base, store } = await build();
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.userId,

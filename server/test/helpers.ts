@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
-import type { KakiEvent, Scenario } from '@kaki/shared';
+import { blankMeetingSetup, type KakiEvent, type MeetingSetup, type Scenario } from '@kaki/shared';
 import { createApp, type CreateAppOptions, type KakiApp } from '../src/app';
+import { hashToken } from '../src/auth/password';
+import type { AuthStore, UserRecord } from '../src/auth/store';
 import type { KakiModule } from '../src/core/modules';
 import type { MeetingPauseControl } from '../src/host';
 import type { MeetingInstance } from '../src/meeting/instance';
@@ -95,6 +97,50 @@ export function taskStatuses(client: TestClient, taskId: string): string[] {
       ? [event.payload.task.status]
       : [],
   );
+}
+
+
+/** A signed-in product account, created directly in the auth store for tests. */
+export async function signInForTest(
+  store: AuthStore,
+  email = `test-${randomUUID()}@example.com`,
+  name = 'Test User',
+): Promise<{ user: UserRecord; cookie: string }> {
+  const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
+  const token = randomUUID();
+  await store.createSession({
+    tokenHash: hashToken(token),
+    kind: 'user',
+    role: null,
+    meetingCode: null,
+    meetingId: null,
+    displayName: name,
+    userId: user.id,
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  return { user, cookie: `kaki_session=${token}` };
+}
+
+/** The draft a lobby edits, or the sealed plan while a meeting runs; matches the old setup view. */
+export function setupForTest(meeting: TestMeeting): MeetingSetup {
+  const setup =
+    meeting.session.phase() === 'running'
+      ? (meeting.session.sealed() ?? meeting.session.draft())
+      : meeting.session.draft();
+  return structuredClone(setup);
+}
+
+/** Set a meeting's next draft directly and queue its save, as the owner's edit would. */
+export function setDraftForTest(meeting: TestMeeting, setup: MeetingSetup): void {
+  meeting.session.setDraft(structuredClone(setup));
+  meeting.instance.persistence?.scheduleSave();
+}
+
+/** Replace the next draft with a blank plan and queue its save. */
+export function setBlankDraftForTest(meeting: TestMeeting): MeetingSetup {
+  const setup = blankMeetingSetup();
+  setDraftForTest(meeting, setup);
+  return setup;
 }
 
 /** One registry meeting a test acts on, with the parts the old shared instance used to expose. */

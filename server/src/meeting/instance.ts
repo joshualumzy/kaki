@@ -132,7 +132,6 @@ export interface MeetingInstanceDeps {
   auth?: Auth;
   serviceToken?: string;
   calendar?: CalendarSettings;
-  calendarFetch?: typeof fetch;
   actionTools: ActionToolOptions;
   roomRoster: RoomRoster;
   draftOnly: boolean;
@@ -210,7 +209,6 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
     auth,
     serviceToken,
     calendar,
-    calendarFetch,
     actionTools,
     roomRoster,
     draftOnly,
@@ -1934,7 +1932,6 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
       routes,
       idle,
       ...(calendar === undefined ? {} : { calendar }),
-      ...(calendarFetch === undefined ? {} : { calendarFetch }),
       actionTools,
       roomRoster,
       meetingCode,

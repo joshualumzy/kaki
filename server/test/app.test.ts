@@ -1132,9 +1132,7 @@ describe('rejoin and start races', () => {
     );
     const port = portOf(app);
     const screen = await connectMeetingClient(port, app.meetingId, 'screen');
-    // The owner's open carries the meeting into the next one after the grace; while it runs it answers 409 harmlessly.
     const join = async (participantName: string): Promise<Response> => {
-      await fetch(meetingUrl(app, app.meetingId, '/api/meeting/open'), { method: 'POST' });
       return fetch(meetingUrl(app, app.meetingId, '/api/livekit/token'), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

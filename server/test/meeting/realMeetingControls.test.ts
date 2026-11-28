@@ -67,7 +67,7 @@ function cookiePair(cookies: string[], name: string): string | undefined {
   return cookies.find((cookie) => cookie.startsWith(`${name}=`))?.split(';')[0];
 }
 
-async function signIn(store: AuthStore, name: string, picture?: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string, picture?: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({
     googleSub: randomUUID(),
@@ -242,12 +242,7 @@ async function createAndOpen(
     title: 'Weekly planning',
     ...(agenda.length === 0 ? {} : { agenda }),
   });
-  expect(
-    (await request(built.base, `/api/meetings/${meeting.id}/meeting/open`, {
-      method: 'POST',
-      cookie: owner.cookie,
-    })).status,
-  ).toBe(200);
+  expect(await built.app.registry.get(meeting.id)).toBeDefined();
   return meeting.id;
 }
 
@@ -284,7 +279,7 @@ function lastState(socket: Socket): KakiEvent | undefined {
 describe('real meeting controls', () => {
   it('waits for the owner, then shows participants with their Google photo', async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada', OWNER_PICTURE);
+    const owner = await signInAs(built.store, 'Ada', OWNER_PICTURE);
     const meetingId = await createAndOpen(built, owner);
     const screen = await connect(built.port, meetingId, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
@@ -317,7 +312,7 @@ describe('real meeting controls', () => {
 
   it('keeps the room off the record until anyone resumes, with nothing transcribed and the runner told to stop listening', async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const screen = await connect(built.port, meetingId, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
@@ -389,7 +384,7 @@ describe('real meeting controls', () => {
       },
     };
     const built = await buildApp({ modules: [capture] });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const ownerJoin = await join(built, meetingId, owner.cookie, 'Ada', 'chef');
     expect(ownerJoin.response.status).toBe(200);
@@ -420,7 +415,7 @@ describe('real meeting controls', () => {
 
   it('refuses End from a guest and lets the owner end the meeting for everyone', async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const ownerJoin = await join(built, meetingId, owner.cookie, 'Ada', 'chef');
     const started = await request(built.base, `/api/meetings/${meetingId}/meeting/start`, {
@@ -464,7 +459,7 @@ describe('real meeting controls', () => {
 
   it("frees the owner's open slot as soon as a meeting ends, so the next opens without an unload", async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const first = await createAndOpen(built, owner);
     await createAndOpen(built, owner); // the owner's second slot
     const third = await built.app.registry.create({
@@ -508,17 +503,13 @@ describe('real meeting controls', () => {
     });
 
     // Its slot is free at once: no unload, no idle sweep, the third opens straight away.
-    const opened = await request(built.base, `/api/meetings/${third.id}/meeting/open`, {
-      method: 'POST',
-      cookie: joined.cookie,
-    });
-    expect(opened.status).toBe(200);
+    expect(await built.app.registry.get(third.id)).toBeDefined();
   });
 
   it('frees an ended meeting’s share of the server-wide cap yet keeps serving its ended room', async () => {
     // One loaded real meeting fills a cap of one; the next is refused.
     const built = await buildApp({ maxOpenMeetings: 1, maxOpenMeetingsPerUser: 5 });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const first = await createAndOpen(built, owner);
     const second = await built.app.registry.create({
       workspaceId: 'workspace-1',
@@ -526,11 +517,7 @@ describe('real meeting controls', () => {
       title: 'Second',
     });
 
-    const refused = await request(built.base, `/api/meetings/${second.id}/meeting/open`, {
-      method: 'POST',
-      cookie: owner.cookie,
-    });
-    expect(refused.status).toBe(503);
+    await expect(built.app.registry.get(second.id)).rejects.toThrow();
 
     // End the first through the real path: start it, then the shared screen sends END.
     const joined = await join(built, first, owner.cookie, 'Ada', 'chef');
@@ -559,11 +546,7 @@ describe('real meeting controls', () => {
     expect((await built.app.registry.get(first))?.session.phase()).toBe('ended');
 
     // Its server-wide slot is free at once: the second opens without an unload or idle sweep.
-    const opened = await request(built.base, `/api/meetings/${second.id}/meeting/open`, {
-      method: 'POST',
-      cookie: joined.cookie,
-    });
-    expect(opened.status).toBe(200);
+    expect(await built.app.registry.get(second.id)).toBeDefined();
   });
 
   it('persists off-the-record spans with the meeting and restores them after a restart', async () => {
@@ -588,18 +571,13 @@ describe('real meeting controls', () => {
     });
     apps.push(app);
     const port = portOf(app);
-    const owner = await signIn(store, 'Ada');
+    const owner = await signInAs(store, 'Ada');
     const meeting = await app.registry.create({
       workspaceId: 'workspace-1',
       ownerUserId: owner.user.id,
       title: 'Weekly planning',
     });
-    expect(
-      (await request(`http://127.0.0.1:${port}`, `/api/meetings/${meeting.id}/meeting/open`, {
-        method: 'POST',
-        cookie: owner.cookie,
-      })).status,
-    ).toBe(200);
+    expect(await app.registry.get(meeting.id)).toBeDefined();
     const screen = await connect(port, meeting.id, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
     const joined = await join(
@@ -644,7 +622,7 @@ describe('real meeting controls', () => {
   it('turns real meeting agenda time cues into quiet state notes, never spoken cues', async () => {
     let now = 0;
     const built = await buildApp({ now: () => now });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner, [{ title: 'Budget', minutes: 10 }]);
     const screen = await connect(built.port, meetingId, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
@@ -676,7 +654,7 @@ describe('real meeting controls', () => {
 
   it('says loudly when the runner control channel is away, then clears it when the runner connects', async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const screen = await connect(built.port, meetingId, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
@@ -722,7 +700,7 @@ describe('real meeting controls', () => {
       });
     });
     const built = await buildApp({ meetingModule: { llm, notetakerIntervalMs: 40 } });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const screen = await connect(built.port, meetingId, { audience: 'screen' }, owner.cookie);
     sockets.push(screen);
@@ -785,7 +763,7 @@ describe('real meeting controls', () => {
 
   it('starts a real meeting without asking the runner to prepare AI colleagues', async () => {
     const built = await buildApp({ scenario: aiScenario, startAckTimeoutMs: 4_000 });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const joined = await join(built, meetingId, owner.cookie, 'Ada', 'chef');
     expect(joined.response.status).toBe(200);
@@ -801,7 +779,7 @@ describe('real meeting controls', () => {
 
   it("admits a guest who arrived through the meeting's own link without a typed code", async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
 
     const guestJoin = await request(built.base, `/api/meetings/${meetingId}/join`, {
@@ -822,7 +800,7 @@ describe('real meeting controls', () => {
 
   it('starts a real meeting even when no runner is connected, because it has no AI colleagues', async () => {
     const built = await buildApp({ scenario: aiScenario, startAckTimeoutMs: 150 });
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const joined = await join(built, meetingId, owner.cookie, 'Ada', 'chef');
     expect(joined.response.status).toBe(200);
@@ -843,7 +821,7 @@ describe('real meeting line replay', () => {
 
   it('replays the last 50 lines to a refreshed seat and never the off-the-record ones', async () => {
     const built = await buildApp();
-    const owner = await signIn(built.store, 'Ada');
+    const owner = await signInAs(built.store, 'Ada');
     const meetingId = await createAndOpen(built, owner);
     const joined = await join(built, meetingId, owner.cookie, 'Ada', 'chef');
     expect(

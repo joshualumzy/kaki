@@ -102,7 +102,6 @@ describe('phone and screen seat authority', () => {
     port = portOf(app);
     const owner = await signInGoogle('Ada');
     const meeting = await openRealMeeting(app, { ownerUserId: owner.user.id, title: 'Weekly planning' });
-    expect((await post(pathFor(meeting, '/api/meeting/open'), {}, owner.cookie)).status).toBe(200);
     return { meeting, ownerCookie: owner.cookie };
   }
 

@@ -3,17 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import {
   aiCast,
-  buildMeetingInviteIcs,
   DEFAULT_MEETING_PACE,
   defaultMeetingSetup,
   isPackFreeMeeting,
-  KOPITIAM_INVITE_UID,
   meetingScenarioFromSetup,
   parseScenario,
   type MeetingSetup,
   type Scenario,
 } from '@kaki/shared';
-import type { CalendarSettings } from '../src/action/calendar';
 import { createWikiModule } from '../src/action/wiki';
 import type { CreateAppOptions } from '../src/app';
 import { createAuth } from '../src/auth/module';
@@ -37,7 +34,10 @@ import {
   portOf,
   practiceModulesWith,
   realModulesWith,
+  setBlankDraftForTest,
+  setDraftForTest,
   settle,
+  setupForTest,
   waitFor,
   waitForEvent,
   type TestAppWithMeeting,
@@ -299,28 +299,17 @@ function startMeeting(app: TestAppWithMeeting, cookie = app.cookie): Promise<Res
 }
 
 async function getSetup(app: TestAppWithMeeting): Promise<MeetingSetup> {
-  const response = await fetch(url(app, '/api/setup'), {
-    ...(app.cookie === undefined ? {} : { headers: { cookie: app.cookie } }),
-  });
-  expect(response.status).toBe(200);
-  return ((await response.json()) as { setup: MeetingSetup }).setup;
+  return setupForTest(app);
 }
 
 function putSetup(app: TestAppWithMeeting, setup: MeetingSetup): Promise<Response> {
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (app.cookie !== undefined) headers.cookie = app.cookie;
-  return fetch(url(app, '/api/setup'), {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(setup),
-  });
+  setDraftForTest(app, setup);
+  return Promise.resolve(new Response(null, { status: 200 }));
 }
 
 function startBlankSetup(app: TestAppWithMeeting): Promise<Response> {
-  return fetch(url(app, '/api/setup/blank'), {
-    method: 'POST',
-    ...(app.cookie === undefined ? {} : { headers: { cookie: app.cookie } }),
-  });
+  const setup = setBlankDraftForTest(app);
+  return Promise.resolve(Response.json({ setup, started: false }));
 }
 
 async function getScenario(app: TestAppWithMeeting): Promise<Scenario> {
@@ -362,54 +351,6 @@ async function connectService(port: number, meetingId: string): Promise<{ socket
     socket.once('error', reject);
   });
   return { socket, prepares };
-}
-
-interface PrepareRequest {
-  requestId: string;
-  attempt: string;
-  meetingId: string;
-}
-
-async function connectHeldService(port: number, meetingId: string): Promise<{
-  socket: WebSocket;
-  prepares: PrepareRequest[];
-  reply(kind: 'ready' | 'failed', reason?: string): void;
-}> {
-  const socket = new WebSocket(meetingWsUrl(port, meetingId, 'role=service'));
-  const prepares: PrepareRequest[] = [];
-  sockets.push(socket);
-  socket.on('message', (data) => {
-    const message = JSON.parse(data.toString()) as {
-      kind?: string;
-      request?: Partial<PrepareRequest>;
-    };
-    const { requestId, attempt, meetingId: requestMeetingId } = message.request ?? {};
-    if (message.kind !== 'prepare' || requestId === undefined || attempt === undefined || requestMeetingId === undefined) {
-      return;
-    }
-    prepares.push({ requestId, attempt, meetingId: requestMeetingId });
-  });
-  await new Promise<void>((resolve, reject) => {
-    socket.once('open', () => resolve());
-    socket.once('error', reject);
-  });
-  return {
-    socket,
-    prepares,
-    reply(kind, reason) {
-      const last = prepares.at(-1);
-      if (last === undefined) throw new Error('No prepare request to answer');
-      socket.send(
-        JSON.stringify({
-          kind,
-          requestId: last.requestId,
-          attempt: last.attempt,
-          meetingId: last.meetingId,
-          ...(reason === undefined ? {} : { reason }),
-        }),
-      );
-    },
-  };
 }
 
 /** One visitor joins their own practice meeting. */
@@ -917,31 +858,6 @@ describe('Start applies the validated setup', () => {
     expect((await getSetup(app)).seats).toContainEqual(
       expect.objectContaining({ displayName: 'Arjun', kind: 'person' }),
     );
-  });
-
-  it('refuses setup writes while Start is waiting for the runner and seals the original draft', async () => {
-    const scenario = structuredClone(packScenario);
-    scenario.npcs![0]!.playable = true;
-    const app = await startApp(scenario);
-    const service = await connectHeldService(portOf(app), app.meetingId);
-    expect((await join(app, 'Guest', 'chef')).status).toBe(200);
-    const starting = startMeeting(app);
-    await waitFor(() => (service.prepares.length === 1 ? true : undefined), 'the runner prepare');
-
-    const draft = await getSetup(app);
-    draft.title = 'Changed while starting';
-    draft.agenda[0]!.minutes = 99;
-    const blocked = await putSetup(app, draft);
-    expect(blocked.status).toBe(409);
-    expect(await blocked.json()).toEqual({
-      error: "The meeting is starting; setup can't change now.",
-    });
-
-    service.reply('ready');
-    expect((await starting).status).toBe(200);
-    const active = await getScenario(app);
-    expect(active.agenda[0]!.minutes).not.toBe(99);
-    expect((await getSetup(app)).title).not.toBe('Changed while starting');
   });
 
   it('leaves the pack it was running when Start fails', async () => {
@@ -1544,75 +1460,6 @@ describe('Start applies the validated setup', () => {
     expect(active.agenda.map((item) => item.title)).toEqual(['Opening checklist']);
   });
 
-  it('serves an opened pack-free draft lobby to the owner and the public without the demo story', async () => {
-    const pack = await loadScenario('kopitiam');
-    const store = createMemoryAuthStore();
-    const owner = await signInGoogle(store, 'Ada Owner');
-    const auth = createAuth({ store});
-    const meetings = createMemoryMeetingStore();
-    const app = await startRealApp(
-      meetings,
-      {
-        ownerUserId: owner.userId,
-        title: 'Lunch service readiness',
-        agenda: [{ title: 'Prep', minutes: 5 }],
-      },
-      { auth },
-    );
-
-    const getScenarioAs = async (as: 'owner' | 'public'): Promise<Scenario> => {
-      const response = await fetch(url(app, '/api/scenario'), as === 'owner' ? { headers: { cookie: owner.cookie } } : undefined);
-      expect(response.status).toBe(200);
-      return (await response.json()) as Scenario;
-    };
-
-    // A real meeting's untouched lobby is its own plan, never the demo pack's story.
-    const initial = await getScenarioAs('owner');
-    expect(initial.meetingTitle).toBe('Lunch service readiness');
-    expect(initial.situation).toBeUndefined();
-
-    const setup: MeetingSetup = {
-      title: 'Floor huddle',
-      organisation: 'Harbour Bakery',
-      agenda: [{ id: 'agenda-1', title: 'Opening checklist', minutes: 5, ownerRoleId: 'chair' }],
-      roles: [
-        { id: 'chair', label: 'Chair', facilitator: true },
-        { id: 'scribe', label: 'Scribe', facilitator: false },
-      ],
-      seats: [
-        { displayName: 'Alice', roleId: 'chair', kind: 'person' },
-        { displayName: 'Ben', roleId: 'scribe', kind: 'person' },
-      ],
-      pace: DEFAULT_MEETING_PACE,
-      source: { title: 'typed', agenda: 'typed', roles: 'typed', seats: 'typed', pace: 'typed' },
-    };
-    expect(isPackFreeMeeting(setup, pack)).toBe(true);
-    const saved = await fetch(url(app, '/api/setup'), {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json', cookie: owner.cookie },
-      body: JSON.stringify(setup),
-    });
-    expect(saved.status).toBe(200);
-
-    const checkDraftView = (view: Scenario): void => {
-      expect(view.meetingTitle).toBe('Floor huddle');
-      expect(view.organisation).toBe('Harbour Bakery');
-      expect(view.situation).toBeUndefined();
-      expect(view.background).toBeUndefined();
-      expect(view.npcs ?? []).toEqual([]);
-      expect(view.attendees.map((attendee) => attendee.name)).toEqual(['Alice', 'Ben']);
-    };
-
-    // Before Start the owner sees the meeting Start will seal, not the pack it came from.
-    checkDraftView(await getScenarioAs('owner'));
-
-    // The plan the owner opens is frozen for the public, and it is the same pack-free meeting.
-    const opened = await fetch(url(app, '/api/meeting/open'), { method: 'POST', headers: { cookie: owner.cookie } });
-    expect(opened.status).toBe(200);
-    checkDraftView(await getScenarioAs('owner'));
-    checkDraftView(await getScenarioAs('public'));
-  });
-
   it('ends a blank-plan meeting with minutes for the chair and only present people quiet', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
       const query = JSON.parse(String(init?.body)).query as string;
@@ -1712,33 +1559,6 @@ describe('Start applies the validated setup', () => {
     chair.close();
   });
 
-  it('imports the Kopitiam template with person seats for a team meeting', async () => {
-    const pack = await loadScenario('kopitiam');
-    const calendar: CalendarSettings = { caldavUrl: 'http://cal.test', viewBaseUrl: 'http://kaki.test' };
-    const invite = buildMeetingInviteIcs(
-      {
-        uid: KOPITIAM_INVITE_UID,
-        title: 'Kopitiam launch',
-        agenda: [{ title: 'Launch checklist', minutes: 5, owner: 'Wei Ling' }],
-        people: ['Wei Ling', 'Mei'],
-      },
-      { start: '2026-11-11 07:30', end: '2026-11-11 08:00' },
-    );
-    const app = await startApp(pack, {
-      calendar,
-      calendarFetch: vi.fn<typeof fetch>(async () => new Response(invite)),
-    });
-
-    const response = await fetch(url(app, '/api/setup/import-calendar'), {
-      method: 'POST',
-    });
-    expect(response.status).toBe(200);
-    const setup = ((await response.json()) as { setup: MeetingSetup }).setup;
-    expect(setup.seats.map((seat) => seat.displayName)).toEqual(['Wei Ling', 'Mei']);
-    expect(setup.seats.every((seat) => seat.kind === 'person')).toBe(true);
-    expect(setup.seats.some((seat) => seat.npcProfileId !== undefined)).toBe(false);
-  });
-
   it('keeps a saved blank plan readable after a restart', async () => {
     const meetings = createMemoryMeetingStore();
     const row = await meetings.create({
@@ -1815,7 +1635,7 @@ describe('Start applies the validated setup', () => {
     expect(await getSetup(restored)).toEqual(expected);
     // An ended real meeting is under review: the owner closes and reopens it for the next person.
     expect((await fetch(url(restored, '/api/meeting/close'), { method: 'POST' })).status).toBe(200);
-    expect((await fetch(url(restored, '/api/meeting/open'), { method: 'POST' })).status).toBe(200);
+    restored.session.setKind('real');
     expect((await joinReal(restored, 'Second Visitor')).status).toBe(200);
   });
 
@@ -1974,7 +1794,7 @@ describe('Start applies the validated setup', () => {
     expect(next.npcs ?? []).toEqual([]);
     // The owner releases the ended meeting and reopens the room, then the next person joins.
     expect((await fetch(url(restored, '/api/meeting/close'), { method: 'POST' })).status).toBe(200);
-    expect((await fetch(url(restored, '/api/meeting/open'), { method: 'POST' })).status).toBe(200);
+    restored.session.setKind('real');
     expect((await joinReal(restored, 'Second Visitor')).status).toBe(200);
   });
 
@@ -2002,7 +1822,7 @@ describe('Start applies the validated setup', () => {
 
     // The owner releases the ended meeting and reopens the room; its edited draft is consumed with it.
     expect((await fetch(url(app, '/api/meeting/close'), { method: 'POST' })).status).toBe(200);
-    expect((await fetch(url(app, '/api/meeting/open'), { method: 'POST' })).status).toBe(200);
+    app.session.setKind('real');
     expect((await getScenario(app)).joinSeats).toEqual([]);
     expect((await joinReal(app, 'Second Visitor')).status).toBe(200);
     expect(await getSetup(app)).toEqual(expectedRealSetup(row));
@@ -2046,29 +1866,6 @@ describe('Start applies the validated setup', () => {
       error: "This meeting's setup has no place for Tech & POS Lead; the owner set the seats.",
     });
     expect((await meetingState(app)).started).toBe(false);
-  });
-
-  it('refuses a setup whose facilitator cannot share a briefing, naming the role and topic', async () => {
-    const pack = await loadScenario('kopitiam');
-    const app = await startApp(pack);
-    const setup = await getSetup(app);
-    const operationsDirectorIndex = setup.roles.findIndex((role) => role.id === 'operations_director');
-    if (operationsDirectorIndex < 0) throw new Error('Expected the operations_director role');
-    setup.roles[operationsDirectorIndex]!.facilitator = true;
-
-    const response = await putSetup(app, setup);
-    expect(response.status).toBe(422);
-    const body = (await response.json()) as { error?: string; errors?: Array<{ field: string; message: string }> };
-    expect(body.errors?.some((problem) => problem.field === `roles[${operationsDirectorIndex}].facilitator`)).toBe(true);
-    expect(
-      body.errors?.some(
-        (problem) =>
-          /Wei Ling/.test(problem.message) &&
-          /Operations Director/.test(problem.message) &&
-          /One counter staff short/.test(problem.message),
-      ),
-    ).toBe(true);
-    expect((await getSetup(app)).roles[operationsDirectorIndex]!.facilitator).toBe(false);
   });
 
   it('refuses Start with a saved invalid setup as 422 rather than a server error', async () => {

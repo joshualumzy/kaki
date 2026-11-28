@@ -1,16 +1,12 @@
-import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMeetingSetup, joinSeatRoles, type Scenario } from '@kaki/shared';
 import { createApp, type KakiApp } from '../src/app';
 import { createAuth } from '../src/auth/module';
-import { hashPassword, hashToken } from '../src/auth/password';
 import { createMemoryAuthStore } from '../src/auth/store';
 import { loadScenario } from '../src/core/loadScenario';
-import { meetingPath, openRealMeeting, portOf } from './helpers';
+import { meetingPath, openRealMeeting, portOf, signInForTest } from './helpers';
 
 const TOKEN = 'local-test-runner-token';
-const HOST_EMAIL = 'host@example.com';
-const HOST_PASSWORD = 'host-password';
 const pack: Scenario = await loadScenario('kopitiam');
 
 const apps: KakiApp[] = [];
@@ -63,7 +59,6 @@ async function authModeApp(options: { roomRoster?: () => Promise<Array<{ name: s
   store: ReturnType<typeof createMemoryAuthStore>;
 }> {
   const store = createMemoryAuthStore();
-  await store.createUser({ email: HOST_EMAIL, passwordHash: await hashPassword(HOST_PASSWORD) });
   const auth = createAuth({
     store,
     offeredRoles: () => joinSeatRoles(pack).map((role) => role.id),
@@ -83,24 +78,8 @@ async function authModeApp(options: { roomRoster?: () => Promise<Array<{ name: s
 }
 
 /** A signed-in product account; a real meeting's owner is an account, not a password host. */
-async function signInGoogle(store: ReturnType<typeof createMemoryAuthStore>): Promise<{
-  userId: string;
-  cookie: string;
-}> {
-  const email = `${randomUUID()}@example.com`;
-  const user = await store.createGoogleUser({ googleSub: randomUUID(), name: 'Ada', email });
-  const token = randomUUID();
-  await store.createSession({
-    tokenHash: hashToken(token),
-    kind: 'user',
-    role: null,
-    meetingCode: null,
-    meetingId: null,
-    displayName: 'Ada',
-    userId: user.id,
-    expiresAt: new Date(Date.now() + 60_000),
-  });
-  return { userId: user.id, cookie: `kaki_session=${token}` };
+function signInGoogle(store: ReturnType<typeof createMemoryAuthStore>): Promise<{ userId: string; cookie: string }> {
+  return signInForTest(store).then(({ user, cookie }) => ({ userId: user.id, cookie }));
 }
 
 describe('one practice meeting per visitor', () => {
@@ -143,10 +122,10 @@ describe('one practice meeting per visitor', () => {
       await request(port, `/api/meetings/${meetingId}/meeting/state`)
     ).json()) as Record<string, unknown>;
     expect(publicState).not.toHaveProperty('participants');
-    expect((await request(port, `/api/meetings/${meetingId}/meeting/participants`)).status).toBe(401);
+    expect((await request(port, `/api/meetings/${meetingId}/meeting-code`)).status).toBe(401);
     // A practice visitor is not the meeting owner: the participants list stays closed to them.
     expect(
-      (await request(port, `/api/meetings/${meetingId}/meeting/participants`, 'GET', undefined, cookie)).status,
+      (await request(port, `/api/meetings/${meetingId}/meeting-code`, 'GET', undefined, cookie)).status,
     ).toBe(403);
     expect(app.registry.findPractice(meetingId)?.session.holders()).toHaveLength(1);
   });
@@ -173,7 +152,6 @@ describe('a real meeting keeps its opened lobby', () => {
     const { app, port, store } = await authModeApp({ roomRoster: async () => people });
     const owner = await signInGoogle(store);
     const meeting = await openRealMeeting(app, { ownerUserId: owner.userId, title: 'Test meeting' });
-    expect((await request(port, meetingPath(meeting, '/api/meeting/open'), 'POST', undefined, owner.cookie)).status).toBe(200);
     const generation = meeting.session.generation();
     const meetingId = meeting.session.snapshot().meetingId;
 

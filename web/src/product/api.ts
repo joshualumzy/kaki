@@ -107,14 +107,6 @@ export interface UpdateMeetingInput {
   scheduledFor?: string;
 }
 
-/** One ended meeting in a workspace's history. */
-export interface MeetingHistoryItem {
-  id: string;
-  title: string;
-  date: string;
-  status: string;
-}
-
 /** One to-do in Kaki's copy of an ended meeting's minutes. */
 export interface ArchivedTodo {
   id: string;
@@ -773,18 +765,6 @@ export async function deleteAccount(confirm: string): Promise<void> {
 }
 
 
-function historyItemFrom(value: unknown): MeetingHistoryItem | undefined {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
-  const record = value as Record<string, unknown>;
-  if (typeof record.id !== 'string' || typeof record.title !== 'string') return undefined;
-  return {
-    id: record.id,
-    title: record.title,
-    date: typeof record.date === 'string' ? record.date : '',
-    status: typeof record.status === 'string' ? record.status : 'ended',
-  };
-}
-
 function archivedTodoFrom(value: unknown): ArchivedTodo | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -815,18 +795,6 @@ function minutesPublishFrom(value: unknown): MeetingMinutesPublish | null {
     ...(typeof record.artifactUrl === 'string' ? { artifactUrl: record.artifactUrl } : {}),
     ...(typeof record.error === 'string' ? { error: record.error } : {}),
   };
-}
-
-export async function listMeetingHistory(workspaceId: string): Promise<MeetingHistoryItem[]> {
-  const response = await request(
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/meetings`,
-    {},
-  );
-  const body = await readJsonArray(response);
-  if (body === null) {
-    throw new ProductApiError('Could not load the past meetings. The server sent no list.', 502);
-  }
-  return body.map(historyItemFrom).filter((item): item is MeetingHistoryItem => item !== undefined);
 }
 
 export async function getMeetingMinutes(

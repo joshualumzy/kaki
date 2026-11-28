@@ -47,7 +47,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -230,7 +230,7 @@ async function waitForPublishStatus(
 describe('meeting minutes publish API', () => {
   it('lets the owner publish from history through the minutes card and keeps the result', async () => {
     const { base, store, meetings, workspaceTools, app } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await connectWiki(workspaceTools, workspace.workspace.id, ada.user.id);
     const { meetingId, taskId } = await endedMeetingWithMinutes({
@@ -263,7 +263,7 @@ describe('meeting minutes publish API', () => {
 
   it('answers with the published result after a reset instead of writing the page again', async () => {
     const { base, store, meetings, workspaceTools, app } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await connectWiki(workspaceTools, workspace.workspace.id, ada.user.id);
     const { meetingId } = await endedMeetingWithMinutes({
@@ -299,7 +299,7 @@ describe('meeting minutes publish API', () => {
     const meetings = createMemoryMeetingStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
     const stateStore = new MemoryStateStore();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await connectWiki(workspaceTools, workspace.workspace.id, ada.user.id);
     const meeting = await meetings.create({
@@ -388,8 +388,8 @@ describe('meeting minutes publish API', () => {
 
   it('refuses a member who is neither the owner nor an admin', async () => {
     const { base, store, meetings, workspaceTools } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     await store.addWorkspaceMember({
       workspaceId: workspace.workspace.id,
@@ -415,7 +415,7 @@ describe('meeting minutes publish API', () => {
 
   it('says plainly when no wiki is connected instead of pretending to publish', async () => {
     const { base, store, meetings, app } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const workspace = await store.createWorkspace({ name: 'Kitchen', createdBy: ada.user.id });
     const { meetingId } = await endedMeetingWithMinutes({
       meetings,

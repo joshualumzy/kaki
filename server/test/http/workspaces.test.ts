@@ -20,7 +20,7 @@ interface SignedIn {
   cookie: string;
 }
 
-async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
+async function signInAs(store: AuthStore, name: string): Promise<SignedIn> {
   const email = `${randomUUID()}@example.com`;
   const user = await store.createGoogleUser({ googleSub: randomUUID(), name, email });
   const token = randomUUID();
@@ -72,7 +72,7 @@ function request(
 describe('workspaces API', () => {
   it('lists my personal workspace plus the sample workspace', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
 
     const response = await request(base, '/api/workspaces', { cookie: ada.cookie });
     expect(response.status).toBe(200);
@@ -87,7 +87,7 @@ describe('workspaces API', () => {
 
   it('refuses deleting a personal workspace or the sample workspace', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
     const list = (await (await request(base, '/api/workspaces', { cookie: ada.cookie })).json()) as Array<{
       id: string;
       kind: string;
@@ -115,7 +115,7 @@ describe('workspaces API', () => {
 
   it('creates a team workspace with the caller as admin', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
+    const ada = await signInAs(store, 'Ada');
 
     const created = await request(base, '/api/workspaces', {
       method: 'POST',
@@ -142,8 +142,8 @@ describe('workspaces API', () => {
         EMAIL_FROM: 'kaki@example.com',
       },
     });
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const team = (await (
       await request(base, '/api/workspaces', { method: 'POST', cookie: ada.cookie, body: { name: 'Team' } })
     ).json()) as { id: string };
@@ -175,8 +175,8 @@ describe('workspaces API', () => {
 
   it('refuses a sample rename, refuses a member, and lets an admin rename', async () => {
     const { base, store } = await buildApp();
-    const ada = await signIn(store, 'Ada');
-    const ben = await signIn(store, 'Ben');
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
     const team = (await (
       await request(base, '/api/workspaces', { method: 'POST', cookie: ada.cookie, body: { name: 'Team' } })
     ).json()) as { id: string };
