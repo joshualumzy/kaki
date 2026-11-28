@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { KakiEvent, Role } from '@kaki/shared';
 import type { Hub } from '../core/hub';
-import { notetakerLlmFromEnv } from '../services/llm';
+import { smartLlmFromEnv } from '../services/llm';
 import { loadScenario, scenarioDir, scenarioFolder } from '../core/loadScenario';
 import { createTaskStore } from '../meeting/tasks';
 import { createNotetaker } from './notetaker';
@@ -38,7 +38,7 @@ const silentHub: Hub = {
   close: () => {},
 };
 
-const llm = notetakerLlmFromEnv();
+const llm = smartLlmFromEnv();
 if (llm === undefined) {
   console.error('Set the main LLM provider in .env or the shell first (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY).');
   process.exit(2);

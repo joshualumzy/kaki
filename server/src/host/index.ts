@@ -1,5 +1,5 @@
 import type { Scenario } from '@kaki/shared';
-import { notetakerLlmFromEnv } from '../services/llm';
+import { smartLlmFromEnv } from '../services/llm';
 import { scenarioFolder } from '../core/loadScenario';
 import type { KakiModule } from '../core/modules';
 import { createAgendaClock, type MeetingPauseKind } from './clock';
@@ -45,7 +45,7 @@ export function createHostModules(scenario: Scenario): HostModules {
   return {
     modules: [
       createMeetingModule({
-        llm: notetakerLlmFromEnv(),
+        llm: smartLlmFromEnv(),
         replay: replay ? scenarioFolder() : undefined,
         speed,
         notetakerIntervalMs: positiveNumber('KAKI_NOTETAKER_INTERVAL_MS', 7_000),

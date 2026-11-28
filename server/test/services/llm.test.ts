@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assertLlmEnv, createFakeLlm, createOpenAiLlm, LlmError, llmFromEnv, notetakerLlmFromEnv, parseJsonReply, serverSentData } from '../../src/services/llm';
+import { assertLlmEnv, createFakeLlm, createOpenAiLlm, LlmError, llmFromEnv, smartLlmFromEnv, parseJsonReply, serverSentData } from '../../src/services/llm';
 
 afterEach(() => vi.useRealTimers());
 
@@ -261,18 +261,21 @@ describe('OpenAI-compatible LLM client', () => {
   });
 });
 
-describe('notetakerLlmFromEnv', () => {
+describe('smartLlmFromEnv', () => {
   const shared = { SOCLAAS_LLM_API_KEY: 'k' };
 
-  // The model the client puts in its request.
-  async function modelUsed(env: NodeJS.ProcessEnv): Promise<unknown> {
+  // The model the client puts in its first request.
+  async function modelUsed(
+    fromEnv: typeof smartLlmFromEnv,
+    env: NodeJS.ProcessEnv,
+  ): Promise<unknown> {
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', async (_url: unknown, init: { body: string }) => {
       bodies.push(JSON.parse(init.body));
       return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
     });
     try {
-      await notetakerLlmFromEnv(env)!.complete([]);
+      await fromEnv(env)!.complete([]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -287,40 +290,44 @@ describe('notetakerLlmFromEnv', () => {
       return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
     });
     try {
-      await notetakerLlmFromEnv(env)!.complete([], { json: true });
+      await smartLlmFromEnv(env)!.complete([], { json: true });
     } finally {
       vi.unstubAllGlobals();
     }
     return bodies[0]!;
   }
 
-  it('uses the main provider\'s own default model unless a notetaker model is set', async () => {
-    expect(await modelUsed(shared)).toBe('qwen3.6:35b');
-    expect(await modelUsed({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toBe('notes-model');
-    expect(await modelUsed({ KAKI_LLM_MAIN: 'deepseek', FEIFEI_DEEPSEEK_API_KEY: 'd' })).toBe(
-      'deepseek-flash',
+  it('uses the smart model by default, and an env override wins', async () => {
+    expect(await modelUsed(smartLlmFromEnv, shared)).toBe('x-test-2');
+    expect(await modelUsed(smartLlmFromEnv, { ...shared, SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart' })).toBe(
+      'soclaas-smart',
     );
     expect(
-      await modelUsed({
-        KAKI_LLM_MAIN: 'deepseek',
-        FEIFEI_DEEPSEEK_API_KEY: 'd',
-        KAKI_NOTETAKER_LLM_MODEL: 'notes-model',
-      }),
-    ).toBe('notes-model');
-  });
-
-  it('takes the provider\'s own configured model as its default', async () => {
-    expect(await modelUsed({ ...shared, SOCLAAS_LLM_MODEL: 'soclaas-chat' })).toBe('soclaas-chat');
+      await modelUsed(smartLlmFromEnv, { KAKI_LLM_MAIN: 'deepseek', FEIFEI_DEEPSEEK_API_KEY: 'd' }),
+    ).toBe('deepseek-flash');
     expect(
-      await modelUsed({
+      await modelUsed(smartLlmFromEnv, {
         KAKI_LLM_MAIN: 'deepseek',
         FEIFEI_DEEPSEEK_API_KEY: 'd',
-        DEEPSEEK_LLM_MODEL: 'deepseek-chat',
+        DEEPSEEK_LLM_SMART_MODEL: 'deepseek-pro',
       }),
-    ).toBe('deepseek-chat');
+    ).toBe('deepseek-pro');
   });
 
-  it('falls back to the backup provider with its own model, never the main override', async () => {
+  it('ignores the fast model setting', async () => {
+    expect(await modelUsed(smartLlmFromEnv, { ...shared, SOCLAAS_LLM_MODEL: 'soclaas-fast' })).toBe(
+      'x-test-2',
+    );
+    expect(
+      await modelUsed(smartLlmFromEnv, {
+        KAKI_LLM_MAIN: 'deepseek',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        DEEPSEEK_LLM_MODEL: 'deepseek-fast',
+      }),
+    ).toBe('deepseek-flash');
+  });
+
+  it('falls back to the backup provider with its own smart model, never the main override', async () => {
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', async (url: unknown, init: { body: string }) => {
       bodies.push(JSON.parse(init.body));
@@ -330,36 +337,65 @@ describe('notetakerLlmFromEnv', () => {
         : new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
     });
     try {
-      await notetakerLlmFromEnv({
+      await smartLlmFromEnv({
         ...shared,
         FEIFEI_DEEPSEEK_API_KEY: 'd',
-        KAKI_NOTETAKER_LLM_MODEL: 'notes-model',
+        SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart',
+        DEEPSEEK_LLM_SMART_MODEL: 'deepseek-smart',
       })!.complete([]);
     } finally {
       vi.unstubAllGlobals();
     }
-    expect(bodies.map((body) => body.model)).toEqual(['notes-model', 'deepseek-flash']);
+    expect(bodies.map((body) => body.model)).toEqual(['soclaas-smart', 'deepseek-smart']);
   });
 
   it('still needs the main provider key, and is off without it', () => {
-    expect(notetakerLlmFromEnv({})).toBeUndefined();
-    expect(notetakerLlmFromEnv({ KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toBeUndefined();
+    expect(smartLlmFromEnv({})).toBeUndefined();
+    expect(smartLlmFromEnv({ SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart' })).toBeUndefined();
   });
 
-  it('rejects a bad notetaker timeout', () => {
-    expect(() => notetakerLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'soon' })).toThrow(/KAKI_NOTETAKER_LLM_TIMEOUT_MS/);
+  it('rejects a bad smart timeout by name', () => {
+    expect(() => smartLlmFromEnv({ ...shared, KAKI_LLM_SMART_TIMEOUT_MS: 'soon' })).toThrow(
+      /KAKI_LLM_SMART_TIMEOUT_MS/,
+    );
+  });
+
+  it('rejects the old notetaker settings by the names that replace them', () => {
+    expect(() => smartLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toThrow(
+      /KAKI_NOTETAKER_LLM_MODEL.*SOCLAAS_LLM_SMART_MODEL/,
+    );
+    expect(() => smartLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_TIMEOUT_MS: '60000' })).toThrow(
+      /KAKI_NOTETAKER_LLM_TIMEOUT_MS.*KAKI_LLM_SMART_TIMEOUT_MS/,
+    );
   });
 
   it('uses the main provider reasoning switch', async () => {
-    const off = { ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'false', KAKI_NOTETAKER_LLM_MODEL: 'notes-model' };
+    const off = { ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'false', SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart' };
     expect('reasoning_effort' in await bodyUsed(off)).toBe(false);
-    expect((await bodyUsed({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).reasoning_effort).toBe('none');
+    expect((await bodyUsed({ ...shared, SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart' })).reasoning_effort).toBe('none');
   });
 
   it('rejects a bad main-provider reasoning switch by name', () => {
     expect(() =>
-      notetakerLlmFromEnv({ ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'sometimes' }),
+      smartLlmFromEnv({ ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'sometimes' }),
     ).toThrow(/SOCLAAS_LLM_REASONING_CONTROL/);
+  });
+
+  it('keeps the fast client on the fast model', async () => {
+    expect(await modelUsed(llmFromEnv, shared)).toBe('qwen3.6:35b');
+    expect(await modelUsed(llmFromEnv, { ...shared, SOCLAAS_LLM_MODEL: 'soclaas-fast' })).toBe(
+      'soclaas-fast',
+    );
+    expect(await modelUsed(llmFromEnv, { ...shared, SOCLAAS_LLM_SMART_MODEL: 'soclaas-smart' })).toBe(
+      'qwen3.6:35b',
+    );
+    expect(
+      await modelUsed(llmFromEnv, {
+        KAKI_LLM_MAIN: 'deepseek',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        DEEPSEEK_LLM_SMART_MODEL: 'deepseek-smart',
+      }),
+    ).toBe('deepseek-flash');
   });
 });
 

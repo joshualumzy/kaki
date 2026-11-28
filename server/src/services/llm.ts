@@ -436,9 +436,11 @@ interface ProviderDefinition {
   keyName: string;
   baseEnvName: string;
   modelEnvName: string;
+  smartModelEnvName: string;
   reasoningEnvName: string;
   defaultBaseUrl: string;
   defaultModel: string;
+  defaultSmartModel: string;
 }
 
 const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
@@ -446,17 +448,21 @@ const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
     keyName: 'SOCLAAS_LLM_API_KEY',
     baseEnvName: 'SOCLAAS_LLM_BASE_URL',
     modelEnvName: 'SOCLAAS_LLM_MODEL',
+    smartModelEnvName: 'SOCLAAS_LLM_SMART_MODEL',
     reasoningEnvName: 'SOCLAAS_LLM_REASONING_CONTROL',
     defaultBaseUrl: 'https://soclaas-api.comp.nus.edu.sg/v1',
     defaultModel: 'qwen3.6:35b',
+    defaultSmartModel: 'x-test-2',
   },
   deepseek: {
     keyName: 'FEIFEI_DEEPSEEK_API_KEY',
     baseEnvName: 'DEEPSEEK_LLM_BASE_URL',
     modelEnvName: 'DEEPSEEK_LLM_MODEL',
+    smartModelEnvName: 'DEEPSEEK_LLM_SMART_MODEL',
     reasoningEnvName: 'DEEPSEEK_LLM_REASONING_CONTROL',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-flash',
+    defaultSmartModel: 'deepseek-flash',
   },
 };
 
@@ -466,6 +472,7 @@ export interface LlmProviderSettings {
   baseUrl: string;
   apiKey: string;
   model: string;
+  smartModel: string;
   reasoningControl: boolean;
 }
 
@@ -483,6 +490,8 @@ const OLD_LLM_ENV_NAMES: Record<string, string> = {
   KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY',
   KAKI_NOTETAKER_LLM_BASE_URL: 'the main provider\'s base URL (SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)',
   KAKI_NOTETAKER_LLM_API_KEY: 'the main provider\'s key (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY)',
+  KAKI_NOTETAKER_LLM_MODEL: 'SOCLAAS_LLM_SMART_MODEL or DEEPSEEK_LLM_SMART_MODEL',
+  KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'KAKI_LLM_SMART_TIMEOUT_MS',
   KAKI_NOTETAKER_LLM_REASONING_CONTROL:
     'the main provider\'s switch (SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL)',
 };
@@ -548,6 +557,7 @@ export function providerSettings(
     baseUrl: env[definition.baseEnvName]?.trim() || definition.defaultBaseUrl,
     apiKey,
     model: env[definition.modelEnvName]?.trim() || definition.defaultModel,
+    smartModel: env[definition.smartModelEnvName]?.trim() || definition.defaultSmartModel,
     reasoningControl:
       reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ?? true,
   };
@@ -621,24 +631,32 @@ function withFallback(
   };
 }
 
+/** Which model a client should ask its providers for. */
+type ModelTier = 'fast' | 'smart';
+
 /**
- * Build the shared client from KAKI_LLM_MAIN and KAKI_LLM_BACKUP. The backup is used automatically
- * when the main provider fails. Returns undefined when the main provider's key is absent, so a
- * caller can still run without an LLM; startup uses assertLlmEnv to refuse that in production.
+ * Build a client from KAKI_LLM_MAIN and KAKI_LLM_BACKUP, using each provider's fast or smart model.
+ * The backup is used automatically when the main provider fails. Returns undefined when the main
+ * provider's key is absent, so a caller can still run without an LLM; startup uses assertLlmEnv to
+ * refuse that in production.
  */
-export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
-  rejectOldLlmEnv(env);
+function clientFromEnv(
+  env: NodeJS.ProcessEnv,
+  tier: ModelTier,
+  timeoutMs: number | undefined,
+): LlmClient | undefined {
   const slots = llmSlotsFromEnv(env);
-  const timeoutMs = positiveIntegerFromEnv(env.KAKI_LLM_TIMEOUT_MS, 'KAKI_LLM_TIMEOUT_MS');
   const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
   const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
+  const modelOf = (settings: LlmProviderSettings): string =>
+    tier === 'smart' ? settings.smartModel : settings.model;
   // A missing key means "no LLM configured"; a malformed setting must still throw by name.
   if ((env[llmProviderKeyName(slots.main)] ?? '').trim() === '') return undefined;
   const primarySettings = providerSettings(slots.main, env);
   const primary = createOpenAiLlm({
     baseUrl: primarySettings.baseUrl,
     apiKey: primarySettings.apiKey,
-    model: primarySettings.model,
+    model: modelOf(primarySettings),
     timeoutMs,
     firstChunkMs,
     idleMs,
@@ -650,54 +668,35 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | un
   const fallback = createOpenAiLlm({
     baseUrl: backupSettings.baseUrl,
     apiKey: backupSettings.apiKey,
-    model: backupSettings.model,
+    model: modelOf(backupSettings),
     timeoutMs,
     firstChunkMs,
     idleMs,
     reasoningControl: backupSettings.reasoningControl,
   });
 
-  return withFallback(primary, fallback, primarySettings.model, backupSettings.model);
+  return withFallback(primary, fallback, modelOf(primarySettings), modelOf(backupSettings));
 }
 
 /**
- * The notetaker's client: the main provider with its own timeout, and the backup provider when the
- * main one fails. A missing main key returns undefined, so a caller can run without notes.
- * The notetaker model defaults to the main provider's own model; KAKI_NOTETAKER_LLM_MODEL
- * overrides it for the main provider only, while the backup uses its provider's own model.
+ * The fast client: AI attendees, host cues, the action fit check and the wingman. Each provider
+ * uses its own fast model (its `*_LLM_MODEL`).
  */
-export function notetakerLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
   rejectOldLlmEnv(env);
-  const slots = llmSlotsFromEnv(env);
-  if ((env[llmProviderKeyName(slots.main)] ?? '').trim() === '') return undefined;
-  const main = providerSettings(slots.main, env);
+  const timeoutMs = positiveIntegerFromEnv(env.KAKI_LLM_TIMEOUT_MS, 'KAKI_LLM_TIMEOUT_MS');
+  return clientFromEnv(env, 'fast', timeoutMs);
+}
+
+/**
+ * The smart client: the notetaker and the task-card drafting modules. Each provider uses its own
+ * smart model (its `*_LLM_SMART_MODEL`), and it has its own timeout so a longer analysis can finish.
+ */
+export function smartLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+  rejectOldLlmEnv(env);
   const timeoutMs = positiveIntegerFromEnv(
-    env.KAKI_NOTETAKER_LLM_TIMEOUT_MS ?? env.KAKI_LLM_TIMEOUT_MS,
-    'KAKI_NOTETAKER_LLM_TIMEOUT_MS',
+    env.KAKI_LLM_SMART_TIMEOUT_MS ?? env.KAKI_LLM_TIMEOUT_MS,
+    'KAKI_LLM_SMART_TIMEOUT_MS',
   );
-  const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
-  const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
-  const model = env.KAKI_NOTETAKER_LLM_MODEL?.trim() || main.model;
-  const primary = createOpenAiLlm({
-    baseUrl: main.baseUrl,
-    apiKey: main.apiKey,
-    model,
-    timeoutMs,
-    firstChunkMs,
-    idleMs,
-    reasoningControl: main.reasoningControl,
-  });
-  if (slots.backup === 'none') return primary;
-  if ((env[llmProviderKeyName(slots.backup)] ?? '').trim() === '') return primary;
-  const backup = providerSettings(slots.backup, env);
-  const fallback = createOpenAiLlm({
-    baseUrl: backup.baseUrl,
-    apiKey: backup.apiKey,
-    model: backup.model,
-    timeoutMs,
-    firstChunkMs,
-    idleMs,
-    reasoningControl: backup.reasoningControl,
-  });
-  return withFallback(primary, fallback, model, backup.model);
+  return clientFromEnv(env, 'smart', timeoutMs);
 }

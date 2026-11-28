@@ -1,5 +1,5 @@
 import type { ActionKind } from '@kaki/shared';
-import { llmFromEnv } from '../services/llm';
+import { llmFromEnv, smartLlmFromEnv } from '../services/llm';
 import type { KakiModule } from '../core/modules';
 import { createCalendarModule } from './calendar';
 import { createEmailModule } from './email';
@@ -31,15 +31,16 @@ export function logMissingActionConfig(env: NodeJS.ProcessEnv = process.env): vo
 export function createActionModules(
   deps: { calendarEvents?: TaskCalendarLifecycle; workspaceId?: string; timeZone?: string } = {},
 ): KakiModule[] {
-  const llm = llmFromEnv();
+  const fastLlm = llmFromEnv();
+  const smartLlm = smartLlmFromEnv();
   return [
-    createFitModule({ llm }),
-    createGiteaModule({ llm }),
-    createMattermostModule({ llm }),
-    createEmailModule({ llm }),
-    createWikiModule({ llm }),
+    createFitModule({ llm: fastLlm }),
+    createGiteaModule({ llm: smartLlm }),
+    createMattermostModule({ llm: smartLlm }),
+    createEmailModule({ llm: smartLlm }),
+    createWikiModule({ llm: smartLlm }),
     createCalendarModule({
-      llm,
+      llm: smartLlm,
       ...(deps.calendarEvents === undefined ? {} : { events: deps.calendarEvents }),
       ...(deps.workspaceId === undefined ? {} : { workspaceId: deps.workspaceId }),
       ...(deps.timeZone === undefined ? {} : { timeZone: deps.timeZone }),

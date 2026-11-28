@@ -5,7 +5,7 @@ import { isObject, type KakiEvent, type Scenario, type Task } from '@kaki/shared
 import type { Hub } from '../../core/hub';
 import { loadScenario, scenarioDir } from '../../core/loadScenario';
 import { createTaskStore } from '../../meeting/tasks';
-import { notetakerLlmFromEnv, type LlmClient } from '../../services/llm';
+import { smartLlmFromEnv, type LlmClient } from '../../services/llm';
 import { createNotetaker } from '../notetaker';
 import { parseReplay, type ReplayLine } from '../replay';
 import { AMI_HOLDOUT_MEETINGS, AMI_MEETINGS } from './convertAmi';
@@ -367,7 +367,7 @@ export function parseAmiArgs(argv: string[]): { meetings: string[]; runs: number
 
 export async function runAmiEval(argv: string[]): Promise<void> {
   const { meetings, runs } = parseAmiArgs(argv);
-  const llm = notetakerLlmFromEnv();
+  const llm = smartLlmFromEnv();
   if (llm === undefined) {
     console.error('Set the main LLM provider in .env or the shell first (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY).');
     process.exitCode = 2;

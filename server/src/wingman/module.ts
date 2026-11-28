@@ -16,7 +16,7 @@ import {
 import { Pool } from 'pg';
 import { CommandError } from '../core/hub';
 import type { KakiContext, KakiModule } from '../core/modules';
-import { notetakerLlmFromEnv, type LlmClient } from '../services/llm';
+import { llmFromEnv, type LlmClient } from '../services/llm';
 import { SAMPLE_WORKSPACE_ID } from '../workspace/constants';
 import { meetingDay } from './knowledge/dates';
 import { gatewayConfigFromEnv, missingGatewayEnv } from './knowledge/gateway';
@@ -213,7 +213,7 @@ export function createWingmanModule(options: WingmanModuleOptions = {}): KakiMod
         }
       }
 
-      const llm = options.llm ?? notetakerLlmFromEnv(env);
+      const llm = options.llm ?? llmFromEnv(env);
       if (llm === undefined) {
         console.warn('kaki wingman: no LLM configured; questions use workspace search only and no proactive notes fire');
       }
