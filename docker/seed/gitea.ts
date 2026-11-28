@@ -48,13 +48,7 @@ async function checkAdmin(env: Env, auth: string): Promise<number> {
   return response.status;
 }
 
-function createUser(
-  env: Env,
-  username: string,
-  email: string,
-  admin = false,
-  fullName?: string,
-): void {
+function createUser(env: Env, username: string, email: string, admin = false): void {
   try {
     execFileSync(
       'docker',
@@ -78,15 +72,18 @@ function createUser(
         '--email',
         email,
         ...(admin ? ['--admin'] : []),
-        ...(fullName === undefined ? [] : ['--full-name', fullName]),
         '--must-change-password=false',
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
   } catch (error) {
-    const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
-    if (/already exists|email is already used/i.test(stderr)) return;
-    throw new Error(`Could not create Gitea user "${username}": ${stderr || (error instanceof Error ? error.message : String(error))}`, {
+    // The Gitea CLI prints usage and "already exists" errors to stdout, not stderr.
+    const output = ['stdout', 'stderr']
+      .map((stream) => (error instanceof Error && stream in error ? String((error as unknown as Record<string, unknown>)[stream]) : ''))
+      .join('\n')
+      .trim();
+    if (/already exists|email is already used/i.test(output)) return;
+    throw new Error(`Could not create Gitea user "${username}": ${output || (error instanceof Error ? error.message : String(error))}`, {
       cause: error,
     });
   }
@@ -130,7 +127,7 @@ function ensureTeamUsers(env: Env): void {
     ['daniel', 'daniel@team.example'],
     ['sam', 'sam@team.example'],
   ] as const) {
-    createUser(env, username, email, true, username === 'demo' ? 'Demo visitor' : undefined);
+    createUser(env, username, email, true);
     setUserPassword(username, 'demo');
   }
   setUserPassword(env.GITEA_ADMIN_USER, env.GITEA_ADMIN_PASSWORD);
@@ -334,10 +331,10 @@ export async function seedGitea(env: Env, seed: GiteaSeed, organisation: string)
   ensureTeamUsers(env);
   const token = await ensureToken(env, basic);
   // The shared demo account keeps one fixed display name, whatever visitor joins a practice.
-  await api(env, '/admin/users/demo', token, jsonBody('PATCH', {
+  await api(env, '/admin/users/demo', tokenAuth(token), jsonBody('PATCH', {
     full_name: 'Demo visitor',
     login_name: 'demo',
-  })).catch(() => undefined);
+  }));
   await ensureOrg(env, token, organisation);
   const repo = await ensureRepo(env, token, seed);
   const labels = await ensureLabels(env, token, repo, seed);

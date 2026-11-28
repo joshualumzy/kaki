@@ -376,7 +376,7 @@ async function ensureToken(env: Env, session: Session): Promise<string> {
 
   const tokens = await mmJson<MmToken[]>(env, '/users/me/tokens', session.token, {}, 'Mattermost list tokens');
   for (const token of tokens.filter((entry) => entry.description === TOKEN_DESCRIPTION)) {
-    await mmJson(env, `/users/me/tokens/${token.id}`, session.token, { method: 'DELETE' }, 'Mattermost delete token');
+    await mmJson(env, '/users/tokens/revoke', session.token, jsonBody('POST', { token_id: token.id }), 'Mattermost revoke token');
   }
 
   const created = await mmJson<MmToken>(
