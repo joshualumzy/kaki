@@ -369,7 +369,7 @@ export async function runAmiEval(argv: string[]): Promise<void> {
   const { meetings, runs } = parseAmiArgs(argv);
   const llm = notetakerLlmFromEnv();
   if (llm === undefined) {
-    console.error('Set KAKI_LLM_BASE_URL, KAKI_LLM_API_KEY and KAKI_LLM_MODEL (in .env or the shell) first.');
+    console.error('Set the main LLM provider in .env or the shell first (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY).');
     process.exitCode = 2;
     return;
   }

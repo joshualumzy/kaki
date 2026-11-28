@@ -397,12 +397,17 @@ describe('a practice room matches speech by the name identity its token issues',
 });
 
 describe('speech recording needs the runner when recognition is server-side', () => {
-  it('refuses Start in a human-only meeting with no runner, with a clear reason', async () => {
+  it('refuses Start in a human-only meeting with no runner, with plain words and a server-side hint', async () => {
     const { app } = await humanOnlyApp('server');
     await openAndSeatTwoPeople(app);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const refused = await startMeeting(app);
     expect(refused.status).toBe(503);
-    expect(((await refused.json()) as { error?: string }).error).toMatch(/Speech recording isn't ready/);
+    expect(((await refused.json()) as { error?: string }).error).toBe(
+      'Kaki is still getting ready for this meeting. Try again in a few seconds.',
+    );
+    expect(warn.mock.calls.some((call) => String(call[0]).includes('npm run npc'))).toBe(true);
+    warn.mockRestore();
     expect(app.session.phase()).toBe('lobby');
   });
 

@@ -29,7 +29,7 @@ export function logMissingActionConfig(env: NodeJS.ProcessEnv = process.env): vo
  * reads the environment itself.
  */
 export function createActionModules(
-  deps: { calendarEvents?: TaskCalendarLifecycle; workspaceId?: string } = {},
+  deps: { calendarEvents?: TaskCalendarLifecycle; workspaceId?: string; timeZone?: string } = {},
 ): KakiModule[] {
   const llm = llmFromEnv();
   return [
@@ -42,6 +42,7 @@ export function createActionModules(
       llm,
       ...(deps.calendarEvents === undefined ? {} : { events: deps.calendarEvents }),
       ...(deps.workspaceId === undefined ? {} : { workspaceId: deps.workspaceId }),
+      ...(deps.timeZone === undefined ? {} : { timeZone: deps.timeZone }),
     }),
   ];
 }

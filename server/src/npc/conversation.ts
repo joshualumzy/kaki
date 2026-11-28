@@ -3999,7 +3999,13 @@ export class NpcConversation<Clip> {
       speak(fallback);
       return true;
     }
-    void this.writeGateLine(request, abort.signal).then((written) => speak(written ?? fallback));
+    void this.writeGateLine(request, abort.signal)
+      .then((written) => speak(written ?? fallback))
+      .catch((error: unknown) => {
+        this.ports.log?.(
+          `[gate] the ${request.purpose} line failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     return true;
   }
 
@@ -4078,7 +4084,13 @@ export class NpcConversation<Clip> {
         previous: { speaker: view.lastHeard.speaker, text: view.lastHeard.text },
       }),
     };
-    void this.writeGateLine(request, abort.signal).then((written) => speak(written ?? fallback));
+    void this.writeGateLine(request, abort.signal)
+      .then((written) => speak(written ?? fallback))
+      .catch((error: unknown) => {
+        this.ports.log?.(
+          `[gate] the ${request.purpose} line failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
     return true;
   }
 

@@ -275,7 +275,9 @@ export function createTaskResponder(ports: TaskResponderPorts): { handle(event: 
 
       if (task.status === 'DISPATCHED' && !answered.has(task.id)) {
         answered.add(task.id);
-        void respond(task, role, who);
+        void respond(task, role, who).catch((error: unknown) =>
+          log?.(`${who.attendee} could not answer for "${task.title}": ${String(error)}`),
+        );
       } else if (!ports.draftOnly && task.status === 'DRAFT_READY' && task.draft !== undefined && !approved.has(task.id)) {
         approved.add(task.id);
         const draft: ActionDraft = task.draft;

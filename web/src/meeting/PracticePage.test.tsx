@@ -16,9 +16,10 @@ vi.mock('../kaki', () => ({
 }));
 
 vi.mock('./room/Meeting', () => ({
-  default: ({ practiceMeetingId, signedIn, onNewPractice }: { practiceMeetingId?: string; signedIn?: boolean; onNewPractice?: () => void }) => (
+  default: ({ practiceMeetingId, workspaceId, signedIn, onNewPractice }: { practiceMeetingId?: string; workspaceId?: string; signedIn?: boolean; onNewPractice?: () => void }) => (
     <div>
       <div data-testid="practice-room">{practiceMeetingId}</div>
+      <div data-testid="practice-workspace">{workspaceId}</div>
       <div data-testid="practice-signed-in">{signedIn === true ? 'signed-in' : 'signed-out'}</div>
       {onNewPractice === undefined ? null : (
         <button type="button" onClick={onNewPractice}>
@@ -62,12 +63,21 @@ describe('PracticePage', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/practice', { method: 'POST' });
   });
 
-  it('passes the sign-in state so a signed-in practice can keep its minutes', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => reply(200, { meetingId: 'practice-1', signedIn: true })));
+  it('passes the sign-in state and workspace so a signed-in practice can keep its minutes', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        reply(200, { meetingId: 'practice-1', workspaceId: 'sample-nanyang-kopi', signedIn: true }),
+      ),
+    );
 
     render(<PracticePage />);
 
     expect(await screen.findByTestId('practice-signed-in')).toHaveProperty('textContent', 'signed-in');
+    expect(screen.getByTestId('practice-workspace')).toHaveProperty(
+      'textContent',
+      'sample-nanyang-kopi',
+    );
   });
 
   it('opens a fresh practice from the room once the old one has ended, without a page load', async () => {

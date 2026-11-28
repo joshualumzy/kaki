@@ -1836,14 +1836,19 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
         // Server-side recognition is the runner's job, so even a meeting with no AI cast needs it
         // to hear anyone at all. Without it, refuse loudly instead of opening a silent meeting.
         if (!activeAi && speechRecognition === 'server' && !servicePresence().serverSpeech) {
-          return {
-            status: 503,
-            body: {
-              error:
-                "Speech recording isn't ready, the AI service is not connected. Start it with npm run npc, then try again.",
-              retryable: true,
-            },
-          };
+          // The runner command is a developer hint for the server log, never a user-facing instruction.
+          console.warn(
+            `[start] speech recording is not connected for meeting ${meeting.id}; start the AI runner with npm run npc`,
+          );
+          return runnerKind === 'real'
+            ? realRunnerNotReadyOutcome()
+            : {
+                status: 503,
+                body: {
+                  error: "Speech recording isn't ready yet. Try again in a few seconds.",
+                  retryable: true,
+                },
+              };
         }
         const attempt = `start-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
         const meetingId = requestedMeetingId;

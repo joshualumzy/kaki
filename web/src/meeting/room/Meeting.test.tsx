@@ -373,8 +373,29 @@ describe('Meeting rejoin', () => {
 
     expect(await screen.findByRole('heading', { name: 'You left the meeting' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rejoin' })).toBeTruthy();
+    // A signed-out practice keeps no saved minutes to open.
+    expect(screen.queryByRole('link', { name: 'See the meeting minutes' })).toBeNull();
+  });
+
+  it('links a signed-in practice to its saved minutes in the workspace history', async () => {
+    replyWith({ started: true });
+    render(
+      <Meeting
+        practiceMeetingId="practice-1"
+        workspaceId="sample-nanyang-kopi"
+        signedIn
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Join now' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Join now' })).toBeNull());
+
+    act(() => {
+      mocks.onDisconnected?.(DisconnectReason.CLIENT_INITIATED);
+    });
+
+    expect(await screen.findByRole('heading', { name: 'You left the meeting' })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'See the meeting minutes' }).getAttribute('href')).toBe(
-      '#minutes',
+      '/workspaces/sample-nanyang-kopi/meetings/practice-1',
     );
   });
 

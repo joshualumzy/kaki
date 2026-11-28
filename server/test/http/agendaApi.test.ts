@@ -243,9 +243,8 @@ describe('Tell Kaki API', () => {
     expect(failed.status).toBe(503);
     expect(((await failed.json()) as { error: string }).error).toContain('fill it in yourself');
 
-    vi.stubEnv('KAKI_LLM_BASE_URL', '');
-    vi.stubEnv('KAKI_LLM_API_KEY', '');
-    vi.stubEnv('KAKI_LLM_MODEL', '');
+    vi.stubEnv('SOCLAAS_LLM_API_KEY', '');
+    vi.stubEnv('FEIFEI_DEEPSEEK_API_KEY', '');
     const missing = await buildApp();
     const missingUser = await signIn(missing.store, 'Ben');
     const response = await request(missing.base, '/api/tell-kaki', {

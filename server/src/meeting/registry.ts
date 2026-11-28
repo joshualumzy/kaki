@@ -63,6 +63,7 @@ export interface MeetingStore {
     kind?: 'real' | 'practice';
     status?: MeetingStatus;
     scheduledFor?: string;
+    timeZone?: string;
     agenda?: AgendaItem[];
     pace?: MeetingPace;
   }): Promise<MeetingRow>;
@@ -149,6 +150,8 @@ export interface MeetingRegistry {
     ownerUserId: string;
     title: string;
     scheduledFor?: string;
+    /** The owner browser's IANA time zone, kept for the calendar draft's "today". */
+    timeZone?: string;
     agenda?: AgendaItem[];
     pace?: MeetingPace;
     /** An existing calendar event this meeting updates instead of creating a second one. */
@@ -525,6 +528,7 @@ export function createMeetingRegistry(deps: MeetingRegistryDeps): MeetingRegistr
       ownerUserId,
       title,
       scheduledFor,
+      timeZone,
       agenda,
       pace,
       calendarEvent: selectedCalendarEvent,
@@ -553,6 +557,7 @@ export function createMeetingRegistry(deps: MeetingRegistryDeps): MeetingRegistr
           title: cleanTitle,
           status,
           ...(scheduledFor === undefined ? {} : { scheduledFor }),
+          ...(timeZone === undefined ? {} : { timeZone }),
           ...(agenda === undefined ? {} : { agenda }),
           ...(pace === undefined ? {} : { pace }),
         });
@@ -1003,6 +1008,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     kind: string;
     status: string;
     scheduled_for: Date | string | null;
+    time_zone?: string | null;
     agenda: unknown;
     pace?: unknown;
     created_at: Date | string;
@@ -1022,6 +1028,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     status:
       record.status === 'scheduled' || record.status === 'ended' ? record.status : 'open',
     scheduledFor: record.scheduled_for === null ? null : new Date(record.scheduled_for).toISOString(),
+    timeZone: record.time_zone ?? null,
     agenda: agendaFromStored(record.agenda),
     pace: paceFromStored(record.pace),
     createdAt: new Date(record.created_at).toISOString(),
@@ -1076,7 +1083,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
   });
 
   return {
-    async create({ id, workspaceId, ownerUserId, title, kind = 'real', status = 'open', scheduledFor, agenda = [], pace }) {
+    async create({ id, workspaceId, ownerUserId, title, kind = 'real', status = 'open', scheduledFor, timeZone, agenda = [], pace }) {
       await ensureMeetingsSchema(pool);
       const client = await pool.connect();
       try {
@@ -1114,9 +1121,9 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
           }
         }
         const result = await client.query(
-          `insert into meetings (id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace)
-           values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)
-           returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace, created_at, ended_at,
+          `insert into meetings (id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
+           returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                      minutes_text, minutes_todos, minutes_archived_at,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error`,
           [
@@ -1127,6 +1134,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
             kind,
             status,
             scheduledFor ?? null,
+            timeZone ?? null,
             JSON.stringify(agenda),
             pace === undefined ? null : JSON.stringify(pace),
           ],
@@ -1143,7 +1151,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     async get(id) {
       await ensureMeetingsSchema(pool);
       const result = await pool.query(
-        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace, created_at, ended_at,
+        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where id = $1`,
@@ -1176,7 +1184,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
         `update meetings set ${columns.join(', ')} where id = $1${
           options.onlyIfScheduled === true ? " and status = 'scheduled'" : ''
         }
-         returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace, created_at, ended_at,
+         returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                    minutes_text, minutes_todos, minutes_archived_at,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error`,
         values,
@@ -1299,7 +1307,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     async countCreatedByOwnerSince(ownerUserId, since) {
       await ensureMeetingsSchema(pool);
       const result = await pool.query<{ count: string }>(
-        'select count(*)::text as count from meetings where owner_user_id = $1 and created_at >= $2',
+        "select count(*)::text as count from meetings where owner_user_id = $1 and kind = 'real' and created_at >= $2",
         [ownerUserId, since],
       );
       return Number(result.rows[0]?.count ?? '0');
@@ -1307,7 +1315,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     async list(workspaceId) {
       await ensureMeetingsSchema(pool);
       const result = await pool.query(
-        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace, created_at, ended_at,
+        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where workspace_id = $1 order by created_at desc`,
@@ -1318,7 +1326,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     async listByOwner(ownerUserId) {
       await ensureMeetingsSchema(pool);
       const result = await pool.query(
-        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, agenda, pace, created_at, ended_at,
+        `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where owner_user_id = $1 order by created_at asc`,
@@ -1426,6 +1434,25 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
         if (ids.length > 0) {
           await db.query('delete from meeting_state where id = any($1::text[])', [ids]);
           await db.query('delete from seat_claims where meeting_id = any($1::text[])', [ids]);
+          // The deleted meetings' follow-up events and searchable records go with them, exactly as
+          // a deleted workspace's do. A real meeting handed to a surviving workspace keeps both.
+          const tables = await db.query<{ taskEvents: string | null; chunks: string | null }>(
+            `select to_regclass('task_calendar_events')::text as "taskEvents",
+                    to_regclass('knowledge_chunks')::text as chunks`,
+          );
+          const found = tables.rows[0];
+          if (found?.taskEvents !== null && found?.taskEvents !== undefined) {
+            await db.query(
+              'delete from task_calendar_events where meeting_id = any($1::text[]) or workspace_id = any($2::text[])',
+              [ids, [...workspaceIds]],
+            );
+          }
+          if (found?.chunks !== null && found?.chunks !== undefined) {
+            await db.query(
+              "delete from knowledge_chunks where source = 'meeting' and ref = any($1::text[])",
+              [ids.map((id) => `meeting:${id}`)],
+            );
+          }
         }
       };
       if (transaction !== undefined) {
@@ -1454,7 +1481,7 @@ export function createMemoryMeetingStore(): MeetingStore & { rows: Map<string, M
   const calendarEvents = new Map<string, MeetingCalendarEventState>();
   return {
     rows,
-    async create({ id, workspaceId, ownerUserId, title, kind = 'real', status = 'open', scheduledFor, agenda = [], pace }) {
+    async create({ id, workspaceId, ownerUserId, title, kind = 'real', status = 'open', scheduledFor, timeZone, agenda = [], pace }) {
       const meeting: MeetingRow = {
         id: id ?? newMeetingId(),
         workspaceId,
@@ -1463,6 +1490,7 @@ export function createMemoryMeetingStore(): MeetingStore & { rows: Map<string, M
         kind,
         status,
         scheduledFor: scheduledFor ?? null,
+        timeZone: timeZone ?? null,
         agenda: [...agenda],
         pace: pace === undefined ? null : { ...pace },
         createdAt: new Date().toISOString(),
@@ -1556,7 +1584,10 @@ export function createMemoryMeetingStore(): MeetingStore & { rows: Map<string, M
     async countCreatedByOwnerSince(ownerUserId, since) {
       const from = since.getTime();
       return [...rows.values()].filter(
-        (meeting) => meeting.ownerUserId === ownerUserId && Date.parse(meeting.createdAt) >= from,
+        (meeting) =>
+          meeting.ownerUserId === ownerUserId &&
+          meeting.kind === 'real' &&
+          Date.parse(meeting.createdAt) >= from,
       ).length;
     },
     async list(workspaceId) {

@@ -3,7 +3,7 @@ import '../server/src/env';
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createOpenAiLlm, LlmError, reasoningControlFromEnv, type ChatMessage } from '../server/src/services/llm';
+import { assertLlmEnv, createOpenAiLlm, LlmError, providerSettings, type ChatMessage } from '../server/src/services/llm';
 import {
   evidenceForTopic, judgePrompt, parseAnswerKey, parseJudgeReply, parseReport, prepareTopic,
   renderTotals, renderVerdict, scoreTopic, summarizeVerdicts, type AnswerKey, type TopicVerdict,
@@ -48,13 +48,16 @@ function errorText(error: unknown): string {
 
 function judgeModel(): ReturnType<typeof createOpenAiLlm> {
   const env = process.env;
-  const missing = ['KAKI_LLM_FALLBACK_BASE_URL', 'KAKI_LLM_FALLBACK_API_KEY', 'KAKI_LLM_FALLBACK_MODEL'].filter((name) => !env[name]);
-  if (missing.length > 0) throw new Error(`Missing eval judge configuration: ${missing.join(', ')}`);
+  const slots = assertLlmEnv(env);
+  if (slots.backup === 'none') {
+    throw new Error('The eval judge needs a model: set KAKI_LLM_BACKUP to soclaas or deepseek');
+  }
+  const settings = providerSettings(slots.backup, env);
   return createOpenAiLlm({
-    baseUrl: env.KAKI_LLM_FALLBACK_BASE_URL!,
-    apiKey: env.KAKI_LLM_FALLBACK_API_KEY!,
-    model: env.KAKI_LLM_FALLBACK_MODEL!,
-    reasoningControl: reasoningControlFromEnv(env.KAKI_LLM_FALLBACK_REASONING_CONTROL, 'KAKI_LLM_FALLBACK_REASONING_CONTROL'),
+    baseUrl: settings.baseUrl,
+    apiKey: settings.apiKey,
+    model: settings.model,
+    reasoningControl: settings.reasoningControl,
   });
 }
 

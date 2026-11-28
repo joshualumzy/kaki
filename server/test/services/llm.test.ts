@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFakeLlm, createOpenAiLlm, LlmError, llmFromEnv, notetakerLlmFromEnv, parseJsonReply, serverSentData } from '../../src/services/llm';
+import { assertLlmEnv, createFakeLlm, createOpenAiLlm, LlmError, llmFromEnv, notetakerLlmFromEnv, parseJsonReply, serverSentData } from '../../src/services/llm';
 
 afterEach(() => vi.useRealTimers());
 
@@ -231,18 +231,38 @@ describe('OpenAI-compatible LLM client', () => {
     expect(bodies.map((body) => 'response_format' in body)).toEqual([true, false, false]);
   });
 
-  it('is configured from the environment only when every setting is present', () => {
+  it('is configured from the selected provider, with its base URL and model defaulted', () => {
     expect(llmFromEnv({})).toBeUndefined();
-    expect(llmFromEnv({ KAKI_LLM_BASE_URL: 'https://x', KAKI_LLM_API_KEY: 'k' })).toBeUndefined();
-    expect(llmFromEnv({ KAKI_LLM_BASE_URL: 'https://x', KAKI_LLM_API_KEY: 'k', KAKI_LLM_MODEL: 'm' })).toBeDefined();
+    expect(llmFromEnv({ SOCLAAS_LLM_API_KEY: 'k' })).toBeDefined();
+    expect(llmFromEnv({ KAKI_LLM_MAIN: 'deepseek' })).toBeUndefined();
+    expect(llmFromEnv({ KAKI_LLM_MAIN: 'deepseek', FEIFEI_DEEPSEEK_API_KEY: 'k' })).toBeDefined();
     expect(() =>
-      llmFromEnv({ KAKI_LLM_BASE_URL: 'https://x', KAKI_LLM_API_KEY: 'k', KAKI_LLM_MODEL: 'm', KAKI_LLM_TIMEOUT_MS: 'soon' }),
+      llmFromEnv({ SOCLAAS_LLM_API_KEY: 'k', KAKI_LLM_TIMEOUT_MS: 'soon' }),
     ).toThrow(/KAKI_LLM_TIMEOUT_MS/);
+  });
+
+  it('rejects an old slot name, an unknown provider and a missing chosen key at startup', () => {
+    expect(() => llmFromEnv({ KAKI_LLM_API_KEY: 'old-key' })).toThrow(/KAKI_LLM_API_KEY.*SOCLAAS_LLM_API_KEY/);
+    expect(() => llmFromEnv({ SOCLAAS_LLM_API_KEY: 'k', KAKI_LLM_MAIN: 'other' })).toThrow(/KAKI_LLM_MAIN/);
+    expect(() => assertLlmEnv({ KAKI_LLM_MAIN: 'soclaas', KAKI_LLM_BACKUP: 'none' })).toThrow(
+      /SOCLAAS_LLM_API_KEY/,
+    );
+    expect(() => assertLlmEnv({ SOCLAAS_LLM_API_KEY: 'k', KAKI_LLM_BACKUP: 'deepseek' })).toThrow(
+      /FEIFEI_DEEPSEEK_API_KEY/,
+    );
+    expect(() =>
+      assertLlmEnv({
+        SOCLAAS_LLM_API_KEY: 'k',
+        KAKI_LLM_MAIN: 'deepseek',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        KAKI_LLM_BACKUP: 'none',
+      }),
+    ).not.toThrow();
   });
 });
 
 describe('notetakerLlmFromEnv', () => {
-  const shared = { KAKI_LLM_BASE_URL: 'https://x', KAKI_LLM_API_KEY: 'k', KAKI_LLM_MODEL: 'chat-model' };
+  const shared = { SOCLAAS_LLM_API_KEY: 'k' };
 
   // The model the client puts in its request.
   async function modelUsed(env: NodeJS.ProcessEnv): Promise<unknown> {
@@ -274,43 +294,30 @@ describe('notetakerLlmFromEnv', () => {
     return bodies[0]!;
   }
 
-  it('uses the shared model unless a notetaker model is set', async () => {
-    expect(await modelUsed(shared)).toBe('chat-model');
+  it('uses the default qwen model unless a notetaker model is set', async () => {
+    expect(await modelUsed(shared)).toBe('qwen3.6:35b');
     expect(await modelUsed({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toBe('notes-model');
   });
 
-  it('still needs the gateway and key, and is off without them', () => {
+  it('still needs the main provider key, and is off without it', () => {
     expect(notetakerLlmFromEnv({})).toBeUndefined();
     expect(notetakerLlmFromEnv({ KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).toBeUndefined();
   });
 
   it('rejects a bad notetaker timeout', () => {
-    expect(() => notetakerLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'soon' })).toThrow(/KAKI_LLM_TIMEOUT_MS/);
+    expect(() => notetakerLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'soon' })).toThrow(/KAKI_NOTETAKER_LLM_TIMEOUT_MS/);
   });
 
-  it('ignores the gateway models\' reasoning switches: its own switch, else its own model name', async () => {
-    const routed = {
-      ...shared,
-      KAKI_LLM_BASE_URL: 'https://api.deepseek.com/v1',
-      KAKI_LLM_MODEL: 'deepseek-chat',
-      KAKI_LLM_FALLBACK_BASE_URL: 'https://school.example',
-      KAKI_LLM_FALLBACK_API_KEY: 'k2',
-      KAKI_LLM_FALLBACK_MODEL: 'fallback-model',
-      KAKI_LLM_REASONING_CONTROL: 'false',
-      KAKI_LLM_FALLBACK_REASONING_CONTROL: 'true',
-      KAKI_NOTETAKER_LLM_MODEL: 'notes-model',
-    };
-
-    expect('reasoning_effort' in await bodyUsed(routed)).toBe(false);
-    expect((await bodyUsed({ ...routed, KAKI_NOTETAKER_LLM_MODEL: 'deepseek-notes' })).reasoning_effort).toBe('none');
-    expect('reasoning_effort' in await bodyUsed({ ...routed, KAKI_NOTETAKER_LLM_MODEL: 'deepseek-notes', KAKI_NOTETAKER_LLM_REASONING_CONTROL: 'false' })).toBe(false);
-    expect((await bodyUsed({ ...routed, KAKI_NOTETAKER_LLM_REASONING_CONTROL: '1' })).reasoning_effort).toBe('none');
+  it('uses the main provider reasoning switch', async () => {
+    const off = { ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'false', KAKI_NOTETAKER_LLM_MODEL: 'notes-model' };
+    expect('reasoning_effort' in await bodyUsed(off)).toBe(false);
+    expect((await bodyUsed({ ...shared, KAKI_NOTETAKER_LLM_MODEL: 'notes-model' })).reasoning_effort).toBe('none');
   });
 
-  it('rejects a bad notetaker reasoning switch by name', () => {
+  it('rejects a bad main-provider reasoning switch by name', () => {
     expect(() =>
-      notetakerLlmFromEnv({ ...shared, KAKI_NOTETAKER_LLM_REASONING_CONTROL: 'sometimes' }),
-    ).toThrow(/KAKI_NOTETAKER_LLM_REASONING_CONTROL/);
+      notetakerLlmFromEnv({ ...shared, SOCLAAS_LLM_REASONING_CONTROL: 'sometimes' }),
+    ).toThrow(/SOCLAAS_LLM_REASONING_CONTROL/);
   });
 });
 
@@ -426,13 +433,15 @@ describe('streaming', () => {
     });
     try {
       const llm = llmFromEnv({
-        KAKI_LLM_BASE_URL: 'https://primary.example',
-        KAKI_LLM_API_KEY: 'k',
-        KAKI_LLM_MODEL: 'primary-model',
+        KAKI_LLM_MAIN: 'soclaas',
+        KAKI_LLM_BACKUP: 'deepseek',
+        SOCLAAS_LLM_BASE_URL: 'https://primary.example',
+        SOCLAAS_LLM_API_KEY: 'k',
+        SOCLAAS_LLM_MODEL: 'primary-model',
+        DEEPSEEK_LLM_BASE_URL: 'https://fallback.example',
+        FEIFEI_DEEPSEEK_API_KEY: 'k2',
+        DEEPSEEK_LLM_MODEL: 'fallback-model',
         KAKI_LLM_FIRST_CHUNK_MS: '20',
-        KAKI_LLM_FALLBACK_BASE_URL: 'https://fallback.example',
-        KAKI_LLM_FALLBACK_API_KEY: 'k2',
-        KAKI_LLM_FALLBACK_MODEL: 'fallback-model',
       })!;
 
       expect(await collect(llm.stream!([]))).toEqual(['from fallback']);
@@ -451,12 +460,14 @@ describe('streaming', () => {
     });
     try {
       const llm = llmFromEnv({
-        KAKI_LLM_BASE_URL: 'https://primary.example',
-        KAKI_LLM_API_KEY: 'k',
-        KAKI_LLM_MODEL: 'primary-model',
-        KAKI_LLM_FALLBACK_BASE_URL: 'https://fallback.example',
-        KAKI_LLM_FALLBACK_API_KEY: 'k2',
-        KAKI_LLM_FALLBACK_MODEL: 'fallback-model',
+        KAKI_LLM_MAIN: 'soclaas',
+        KAKI_LLM_BACKUP: 'deepseek',
+        SOCLAAS_LLM_BASE_URL: 'https://primary.example',
+        SOCLAAS_LLM_API_KEY: 'k',
+        SOCLAAS_LLM_MODEL: 'primary-model',
+        DEEPSEEK_LLM_BASE_URL: 'https://fallback.example',
+        FEIFEI_DEEPSEEK_API_KEY: 'k2',
+        DEEPSEEK_LLM_MODEL: 'fallback-model',
       })!;
 
       expect(llm.fallbackStream).toBeDefined();
@@ -552,7 +563,7 @@ describe('streaming', () => {
   });
 
   it('rejects a bad first-chunk or idle deadline by name', () => {
-    const base = { KAKI_LLM_BASE_URL: 'https://x', KAKI_LLM_API_KEY: 'k', KAKI_LLM_MODEL: 'm' };
+    const base = { SOCLAAS_LLM_API_KEY: 'k' };
     expect(() => llmFromEnv({ ...base, KAKI_LLM_FIRST_CHUNK_MS: 'soon' })).toThrow(/KAKI_LLM_FIRST_CHUNK_MS/);
     expect(() => llmFromEnv({ ...base, KAKI_LLM_IDLE_MS: '0' })).toThrow(/KAKI_LLM_IDLE_MS/);
   });
@@ -632,7 +643,7 @@ describe('reasoning control', () => {
 });
 
 describe('reasoning control from the environment', () => {
-  const base = { KAKI_LLM_BASE_URL: 'https://school.example', KAKI_LLM_API_KEY: 'k', KAKI_LLM_MODEL: 'x-test-2' };
+  const base = { SOCLAAS_LLM_API_KEY: 'k' };
 
   async function bodyFor(env: NodeJS.ProcessEnv): Promise<Record<string, unknown>> {
     const bodies: Array<Record<string, unknown>> = [];
@@ -649,42 +660,43 @@ describe('reasoning control from the environment', () => {
   }
 
   it('accepts true/false and 1/0 in any case, and rejects anything else', async () => {
-    expect((await bodyFor({ ...base, KAKI_LLM_REASONING_CONTROL: 'TRUE' })).reasoning_effort).toBe('none');
-    expect((await bodyFor({ ...base, KAKI_LLM_REASONING_CONTROL: '1' })).reasoning_effort).toBe('none');
-    expect('reasoning_effort' in (await bodyFor({ ...base, KAKI_LLM_REASONING_CONTROL: 'FALSE' }))).toBe(false);
-    expect('reasoning_effort' in (await bodyFor({ ...base, KAKI_LLM_REASONING_CONTROL: '0' }))).toBe(false);
-    expect(() => llmFromEnv({ ...base, KAKI_LLM_REASONING_CONTROL: 'maybe' })).toThrow(/KAKI_LLM_REASONING_CONTROL/);
+    expect((await bodyFor({ ...base, SOCLAAS_LLM_REASONING_CONTROL: 'TRUE' })).reasoning_effort).toBe('none');
+    expect((await bodyFor({ ...base, SOCLAAS_LLM_REASONING_CONTROL: '1' })).reasoning_effort).toBe('none');
+    expect('reasoning_effort' in (await bodyFor({ ...base, SOCLAAS_LLM_REASONING_CONTROL: 'FALSE' }))).toBe(false);
+    expect('reasoning_effort' in (await bodyFor({ ...base, SOCLAAS_LLM_REASONING_CONTROL: '0' }))).toBe(false);
+    expect(() => llmFromEnv({ ...base, SOCLAAS_LLM_REASONING_CONTROL: 'maybe' })).toThrow(/SOCLAAS_LLM_REASONING_CONTROL/);
   });
 
-  it('falls back to the model name when the switch is unset', async () => {
-    expect((await bodyFor({ ...base, KAKI_LLM_MODEL: 'deepseek-chat' })).reasoning_effort).toBe('none');
-    expect('reasoning_effort' in (await bodyFor(base))).toBe(false);
+  it('defaults the switch to on for either provider', async () => {
+    expect((await bodyFor(base)).reasoning_effort).toBe('none');
+    expect((await bodyFor({ KAKI_LLM_MAIN: 'deepseek', FEIFEI_DEEPSEEK_API_KEY: 'd' })).reasoning_effort).toBe('none');
+    expect('reasoning_effort' in (await bodyFor({ ...base, SOCLAAS_LLM_REASONING_CONTROL: 'false' }))).toBe(false);
   });
 
-  it('rejects a bad fallback switch by name', () => {
+  it('rejects a bad backup switch by name', () => {
     expect(() =>
       llmFromEnv({
         ...base,
-        KAKI_LLM_FALLBACK_BASE_URL: 'https://fallback.example',
-        KAKI_LLM_FALLBACK_API_KEY: 'k2',
-        KAKI_LLM_FALLBACK_MODEL: 'deepseek-chat',
-        KAKI_LLM_FALLBACK_REASONING_CONTROL: 'sometimes',
+        FEIFEI_DEEPSEEK_API_KEY: 'd',
+        DEEPSEEK_LLM_REASONING_CONTROL: 'sometimes',
       }),
-    ).toThrow(/KAKI_LLM_FALLBACK_REASONING_CONTROL/);
+    ).toThrow(/DEEPSEEK_LLM_REASONING_CONTROL/);
   });
 });
 
 describe('fallback warnings', () => {
   const primary = {
-    KAKI_LLM_BASE_URL: 'https://secret-primary.example/v1',
-    KAKI_LLM_API_KEY: 'primary-key',
-    KAKI_LLM_MODEL: 'primary-model',
-    KAKI_LLM_REASONING_CONTROL: 'true',
+    KAKI_LLM_MAIN: 'soclaas',
+    SOCLAAS_LLM_BASE_URL: 'https://secret-primary.example/v1',
+    SOCLAAS_LLM_API_KEY: 'primary-key',
+    SOCLAAS_LLM_MODEL: 'primary-model',
+    SOCLAAS_LLM_REASONING_CONTROL: 'true',
   };
   const fallback = {
-    KAKI_LLM_FALLBACK_BASE_URL: 'https://secret-fallback.example/v1',
-    KAKI_LLM_FALLBACK_API_KEY: 'fallback-key',
-    KAKI_LLM_FALLBACK_MODEL: 'fallback-model',
+    KAKI_LLM_BACKUP: 'deepseek',
+    DEEPSEEK_LLM_BASE_URL: 'https://secret-fallback.example/v1',
+    FEIFEI_DEEPSEEK_API_KEY: 'fallback-key',
+    DEEPSEEK_LLM_MODEL: 'fallback-model',
   };
 
   async function warningFor(run: () => Promise<unknown>): Promise<string[]> {

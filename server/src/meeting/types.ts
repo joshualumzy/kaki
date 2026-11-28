@@ -44,6 +44,8 @@ export interface MeetingRow {
   kind: 'real' | 'practice';
   status: MeetingStatus;
   scheduledFor: string | null;
+  /** The meeting owner's IANA time zone, used for "today" in a drawn calendar event. */
+  timeZone?: string | null;
   agenda: AgendaItem[];
   /** The nudge timings the owner chose in setup; absent means the shipped default. */
   pace?: MeetingPace | null;

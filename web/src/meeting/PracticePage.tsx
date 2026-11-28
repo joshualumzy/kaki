@@ -6,6 +6,8 @@ import Meeting from './room/Meeting';
 
 interface Resolved {
   meetingId: string;
+  /** The workspace the practice's saved minutes live in, so a signed-in visitor can open them. */
+  workspaceId: string;
   /** A signed-in visitor's practice keeps its minutes in their own sample history. */
   signedIn: boolean;
 }
@@ -42,8 +44,9 @@ export function PracticePage() {
       .then(({ ok, status, body }) => {
         if (cancelled) return;
         const meetingId = typeof body.meetingId === 'string' ? body.meetingId.trim() : '';
+        const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId.trim() : '';
         if (ok && meetingId !== '') {
-          setResolved({ meetingId, signedIn: body.signedIn === true });
+          setResolved({ meetingId, workspaceId, signedIn: body.signedIn === true });
           return;
         }
         setProblem(plainFailureMessage(status, body.message ?? body.error));
@@ -79,6 +82,7 @@ export function PracticePage() {
               key={resolved.meetingId}
               variant="practice"
               practiceMeetingId={resolved.meetingId}
+              workspaceId={resolved.workspaceId}
               signedIn={resolved.signedIn}
               onNewPractice={startNewPractice}
             />

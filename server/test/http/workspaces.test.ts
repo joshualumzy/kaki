@@ -37,7 +37,9 @@ async function signIn(store: AuthStore, name: string): Promise<SignedIn> {
   return { user, cookie: `kaki_session=${token}` };
 }
 
-async function buildApp(): Promise<{ base: string; store: AuthStore }> {
+async function buildApp(
+  options: { env?: NodeJS.ProcessEnv } = {},
+): Promise<{ base: string; store: AuthStore }> {
   const store = createMemoryAuthStore();
   const auth = createAuth({ store});
   const app = await createApp({
@@ -45,6 +47,7 @@ async function buildApp(): Promise<{ base: string; store: AuthStore }> {
     speechRecognition: 'browser',
     auth,
     meetings: createMemoryMeetingStore(),
+    ...(options.env === undefined ? {} : { actionTools: { env: options.env } }),
   });
   apps.push(app);
   return { base: `http://127.0.0.1:${portOf(app)}`, store };
@@ -130,8 +133,15 @@ describe('workspaces API', () => {
     expect(listed.map((entry) => entry.id)).toContain(workspace.id);
   });
 
-  it('answers 404 for a non-member and shows the sample as read-only', async () => {
-    const { base, store } = await buildApp();
+  it('answers 404 for a non-member and shows the sample as read-only with its built-in tools', async () => {
+    const { base, store } = await buildApp({
+      env: {
+        MAILPIT_SMTP_HOST: '127.0.0.1',
+        MAILPIT_SMTP_PORT: '1025',
+        MAILPIT_URL: 'http://127.0.0.1:8084',
+        EMAIL_FROM: 'kaki@example.com',
+      },
+    });
     const ada = await signIn(store, 'Ada');
     const ben = await signIn(store, 'Ben');
     const team = (await (
@@ -142,14 +152,25 @@ describe('workspaces API', () => {
 
     const sample = await request(base, `/api/workspaces/${SAMPLE_WORKSPACE_ID}`, { cookie: ben.cookie });
     expect(sample.status).toBe(200);
-    expect(await sample.json()).toMatchObject({
+    const body = (await sample.json()) as {
+      tools: Array<{ kind: string; connected: boolean; settings: Record<string, unknown> }>;
+    };
+    expect(body).toMatchObject({
       name: 'Nanyang Kopi (sample)',
       readOnly: true,
       people: [],
-      tools: [],
       meetings: [],
       counts: { meetings: 0, todos: 0, records: 0 },
     });
+    expect(body.tools).toHaveLength(5);
+    expect(body.tools.map((tool) => tool.kind).sort()).toEqual(
+      ['calendar', 'email', 'gitea', 'mattermost', 'wiki'],
+    );
+    expect(body.tools.find((tool) => tool.kind === 'email')).toMatchObject({
+      connected: true,
+      settings: {},
+    });
+    expect(body.tools.find((tool) => tool.kind === 'gitea')).toMatchObject({ connected: false });
   });
 
   it('refuses a sample rename, refuses a member, and lets an admin rename', async () => {

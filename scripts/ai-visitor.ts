@@ -1,6 +1,6 @@
 /** Model-backed guest and post-meeting judge for the existing live playtest driver. */
 import '../server/src/env';
-import { createOpenAiLlm, LlmError, reasoningControlFromEnv, parseJsonReply, type ChatMessage, type CompleteOptions, type CompletionUsage } from '../server/src/services/llm';
+import { assertLlmEnv, createOpenAiLlm, LlmError, parseJsonReply, providerSettings, type ChatMessage, type CompleteOptions, type CompletionUsage } from '../server/src/services/llm';
 import { roomReplyModelFromEnv } from './room-reply';
 import { runLivePlaytest, type AnswerContext, type FinishContext, type Line, type PlaytestHooks } from './live-playtest';
 import { behaviourForPersona, reversalLine, type Behaviour } from './playtest-behaviours';
@@ -210,13 +210,17 @@ function parseOptions(argv: string[]): { persona: Persona | 'all'; phone: boolea
 export async function main(argv: string[] = process.argv.slice(2)): Promise<void> {
   const options = parseOptions(argv);
   const env = process.env;
-  const missing = ['KAKI_LLM_BASE_URL', 'KAKI_LLM_API_KEY', 'KAKI_LLM_MODEL', 'KAKI_LLM_FALLBACK_BASE_URL', 'KAKI_LLM_FALLBACK_API_KEY', 'KAKI_LLM_FALLBACK_MODEL'].filter((name) => !env[name]);
-  if (missing.length) throw new Error(`Missing AI playtest configuration: ${missing.join(', ')}`);
-  // Guest: the free primary slot the colleagues use. Judge: the paid fallback slot, one call per run.
-  const guest = createOpenAiLlm({ baseUrl: env.KAKI_LLM_BASE_URL!, apiKey: env.KAKI_LLM_API_KEY!, model: env.KAKI_LLM_MODEL!,
-    reasoningControl: reasoningControlFromEnv(env.KAKI_LLM_REASONING_CONTROL, 'KAKI_LLM_REASONING_CONTROL') });
-  const judge = createOpenAiLlm({ baseUrl: env.KAKI_LLM_FALLBACK_BASE_URL!, apiKey: env.KAKI_LLM_FALLBACK_API_KEY!, model: env.KAKI_LLM_FALLBACK_MODEL!,
-    reasoningControl: reasoningControlFromEnv(env.KAKI_LLM_FALLBACK_REASONING_CONTROL, 'KAKI_LLM_FALLBACK_REASONING_CONTROL') });
+  const slots = assertLlmEnv(env);
+  // Guest: the main slot the colleagues use. Judge: the backup slot, one call per run.
+  const guestSettings = providerSettings(slots.main, env);
+  const guest = createOpenAiLlm({ baseUrl: guestSettings.baseUrl, apiKey: guestSettings.apiKey, model: guestSettings.model,
+    reasoningControl: guestSettings.reasoningControl });
+  if (slots.backup === 'none') {
+    throw new Error('The AI playtest needs a judge: set KAKI_LLM_BACKUP to soclaas or deepseek');
+  }
+  const judgeSettings = providerSettings(slots.backup, env);
+  const judge = createOpenAiLlm({ baseUrl: judgeSettings.baseUrl, apiKey: judgeSettings.apiKey, model: judgeSettings.model,
+    reasoningControl: judgeSettings.reasoningControl });
   const personas = options.persona === 'all' ? PERSONAS : [options.persona];
   const rows: string[] = [];
   let failed = false;

@@ -288,6 +288,8 @@ describe('buildSystemPrompt', () => {
     expect(prompt).not.toContain('current cashier fact');
     expect(prompt).toContain('Pat (supplier)');
     expect(prompt).toContain('relayed by a colleague in one sentence as a message they sent back');
+    expect(prompt).toContain("Pat's texted back: ...");
+    expect(prompt).not.toContain('Uncle Lim');
     expect(prompt).toContain('They can confirm once.');
     expect(prompt).toContain('no jokes, no blame');
     expect(prompt).toContain('42 tickets');

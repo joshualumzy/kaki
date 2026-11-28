@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionKind, KakiEvent, Task } from '@kaki/shared';
-import { buildIcs, createCalendarModule, formatBody, parseBody, parseEvents, upcomingDays, viewEvent, type CalendarModuleOptions, type CalendarSettings } from '../../src/action/calendar';
+import { buildIcs, createCalendarModule, formatBody, localToday, parseBody, parseEvents, upcomingDays, validTimeZone, viewEvent, type CalendarModuleOptions, type CalendarSettings } from '../../src/action/calendar';
 import type { Hub } from '../../src/core/hub';
 import { createFakeLlm } from '../../src/services/llm';
 import { createTaskStore, type TaskStore } from '../../src/meeting/tasks';
@@ -167,6 +167,18 @@ describe('calendar action module', () => {
     expect(days[0]).toBe('Tuesday 2026-11-03');
     expect(days).toContain('Friday 2026-11-06');
     expect(days).toContain('Friday 2026-11-13');
+  });
+
+  it('uses the meeting owner’s time zone for today, falling back to Singapore', () => {
+    // 2026-11-03T12:30:00Z is still 3 November in Singapore, already 4 November in Auckland.
+    const at = new Date('2026-11-03T12:30:00Z');
+    expect(localToday('Asia/Singapore', at)).toBe('2026-11-03');
+    expect(localToday('Pacific/Auckland', at)).toBe('2026-11-04');
+    expect(localToday('Not/AZone', at)).toBe('2026-11-03');
+    expect(localToday(undefined, at)).toBe('2026-11-03');
+    expect(validTimeZone('Pacific/Auckland')).toBe('Pacific/Auckland');
+    expect(validTimeZone('Not/AZone')).toBeUndefined();
+    expect(validTimeZone('  ')).toBeUndefined();
   });
 
   it('shows the whole team calendar as a month grid with the event highlighted, and no ics link', async () => {

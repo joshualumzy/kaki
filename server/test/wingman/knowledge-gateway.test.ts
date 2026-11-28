@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { embedTexts, gatewayConfigFromEnv } from '../../src/wingman/knowledge/gateway';
 
-const baseEnv = { KAKI_LLM_BASE_URL: 'http://gateway.test/v1', KAKI_LLM_API_KEY: 'k' };
+const baseEnv = { SOCLAAS_LLM_BASE_URL: 'http://gateway.test/v1', SOCLAAS_LLM_API_KEY: 'k' };
 
 function mockEmbeddings(): ReturnType<typeof vi.fn> {
   const fetchMock = vi.fn(async (_url: string, init: { body: string }) => {
@@ -18,11 +18,11 @@ function mockEmbeddings(): ReturnType<typeof vi.fn> {
 describe('embedding size setting', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('sends no dimensions when KAKI_EMBED_DIMENSIONS is unset', async () => {
+  it('asks for 1024 dimensions by default', async () => {
     const fetchMock = mockEmbeddings();
     await embedTexts(gatewayConfigFromEnv(baseEnv), ['hello']);
     const sent = JSON.parse(fetchMock.mock.calls[0]![1].body);
-    expect(sent).not.toHaveProperty('dimensions');
+    expect(sent).toMatchObject({ model: 'qwen3-embedding', dimensions: 1024 });
   });
 
   it('asks the model for 1024 dimensions when KAKI_EMBED_DIMENSIONS=1024', async () => {

@@ -741,7 +741,14 @@ export async function createApp({
   } as unknown as RequestContext;
 
   const server = createServer((request, response) => {
-    void handleRequest(request, response);
+    void handleRequest(request, response).catch((error: unknown) => {
+      console.error('kaki server: request handler failed', error);
+      if (response.headersSent || response.writableEnded) {
+        response.destroy();
+        return;
+      }
+      sendJson(response, 500, { error: 'Internal Server Error' });
+    });
   });
 
   async function handleRequest(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -759,7 +766,14 @@ export async function createApp({
     // handlers, access levels and principal belong to exactly that meeting.
     const prefixed = /^\/api\/meetings\/([^/]+)(?:\/(.+))?$/.exec(path);
     if (prefixed !== null) {
-      const meetingId = decodeURIComponent(prefixed[1] ?? '');
+      let meetingId: string;
+      try {
+        meetingId = decodeURIComponent(prefixed[1] ?? '');
+      } catch {
+        // A malformed percent-escape (? or %zz) is the caller's mistake, not a server failure.
+        sendJson(response, 400, { error: 'bad-request' });
+        return;
+      }
       const rest = prefixed[2];
       if (rest === undefined) {
         sendJson(response, 404, { error: 'meeting-not-found' });

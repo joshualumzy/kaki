@@ -28,9 +28,6 @@ const statusText = document.getElementById('wake-status');
 const statusDetail = document.getElementById('wake-detail');
 const elapsedText = document.getElementById('wake-elapsed');
 const retryButton = document.getElementById('wake-retry');
-const inviteForm = document.getElementById('invite-form');
-const inviteInput = document.getElementById('invite-code');
-const inviteGo = document.getElementById('invite-go');
 const goButtons = [...document.querySelectorAll('.landing-go')];
 const cup = document.getElementById('cup');
 const cupFill = document.getElementById('cup-fill');
@@ -96,11 +93,6 @@ function stopTimers() {
 
 function setBusy(busy) {
   for (const button of goButtons) button.disabled = busy;
-  updateJoinButton();
-}
-
-function updateJoinButton() {
-  inviteGo.disabled = phase === 'waking' || inviteInput.value.trim() === '';
 }
 
 async function requestJson(path, init, timeoutMs) {
@@ -302,20 +294,6 @@ async function checkStatus() {
 for (const button of goButtons) {
   button.addEventListener('click', () => start(button.dataset.path));
 }
-
-inviteInput.addEventListener('input', () => {
-  const upper = inviteInput.value.toUpperCase();
-  if (inviteInput.value !== upper) inviteInput.value = upper;
-  updateJoinButton();
-});
-
-inviteForm.addEventListener('submit', (event) => {
-  event.preventDefault();
-  if (phase === 'waking') return;
-  const code = inviteInput.value.trim().toUpperCase();
-  if (code === '') return;
-  start(`/join?code=${encodeURIComponent(code)}`);
-});
 
 retryButton.addEventListener('click', () => {
   retryButton.hidden = true;

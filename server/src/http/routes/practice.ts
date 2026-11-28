@@ -3,6 +3,7 @@ import { accountUserId, clientAddress, publicUrlIsHttps, tokenMatches } from '..
 import { cookieValue, sendJson } from '../http';
 import { PRACTICE_COOKIE, type RouteCall } from '../routeCall';
 import { MeetingBusyError, PracticeFullError } from '../../meeting/registry';
+import { SAMPLE_WORKSPACE_ID } from '../../workspace/constants';
 
 const PRACTICE_RATE_LIMIT_MESSAGE =
   'Too many practice rooms were opened from here. Try again in a minute.';
@@ -50,7 +51,11 @@ export async function handlePractice(call: RouteCall): Promise<void> {
         if (expected === undefined || tokenMatches(parsed.capability, expected)) {
           const capability = expected ?? parsed.capability;
           response.setHeader('set-cookie', practiceCookie(existing.id, capability));
-          sendJson(response, 200, { meetingId: existing.id, signedIn: ownerUserId !== undefined });
+          sendJson(response, 200, {
+            meetingId: existing.id,
+            workspaceId: SAMPLE_WORKSPACE_ID,
+            signedIn: ownerUserId !== undefined,
+          });
           return;
         }
         sendJson(response, 403, {
@@ -72,7 +77,6 @@ export async function handlePractice(call: RouteCall): Promise<void> {
     sendJson(response, 429, { error: PRACTICE_RATE_LIMIT_MESSAGE });
     return;
   }
-  limiter?.recordFailure(address);
 
   let meetingId: string;
   try {
@@ -87,14 +91,22 @@ export async function handlePractice(call: RouteCall): Promise<void> {
     response.setHeader('set-cookie', practiceCookie(meetingId, capability));
   } catch (error) {
     if (error instanceof PracticeFullError) {
+      limiter?.recordFailure(address);
       sendJson(response, 503, { error: 'practice-full', message: error.message });
       return;
     }
     if (error instanceof MeetingBusyError) {
+      limiter?.recordFailure(address);
       sendJson(response, 503, { error: 'busy', message: error.message });
       return;
     }
     throw error;
   }
-  sendJson(response, 200, { meetingId, signedIn: ownerUserId !== undefined });
+  // Opening a room is a success, not a refused attempt: forget earlier failures from this address.
+  limiter?.clear(address);
+  sendJson(response, 200, {
+    meetingId,
+    workspaceId: SAMPLE_WORKSPACE_ID,
+    signedIn: ownerUserId !== undefined,
+  });
 }

@@ -204,7 +204,7 @@ export function buildSystemPrompt(
         return colleague === undefined || !names.includes(colleague) ? '' : `${colleague}'s fact for this item: ${scrubSeatName(fact)}`;
       }).filter(Boolean),
       ...((currentAgendaItem.sayExactly ?? []).length === 0 ? [] : [`Figures allowed exactly when useful: ${currentAgendaItem.sayExactly!.join(' | ')}`]),
-      ...(currentAgendaItem.offScreen === undefined ? [] : [`Off-screen for this item only: ${currentAgendaItem.offScreen.name} (${currentAgendaItem.offScreen.role}). A colleague must say they will ask first. Only on a LATER reply, once that offer is in the earlier lines, this person may answer once, relayed by a colleague in one sentence as a message they sent back ("Uncle Lim's texted back: ..."), never as a meeting the colleague had in person. How they answer: ${currentAgendaItem.offScreen.howTheyAnswer}`]),
+      ...(currentAgendaItem.offScreen === undefined ? [] : [`Off-screen for this item only: ${currentAgendaItem.offScreen.name} (${currentAgendaItem.offScreen.role}). A colleague must say they will ask first. Only on a LATER reply, once that offer is in the earlier lines, this person may answer once, relayed by a colleague in one sentence as a message they sent back ("${currentAgendaItem.offScreen.name}'s texted back: ..."), never as a meeting the colleague had in person. How they answer: ${currentAgendaItem.offScreen.howTheyAnswer}`]),
       ...(currentAgendaItem.sensitive === true ? ['Sensitive item: no jokes, no blame; speak of the affected customer with respect.'] : []),
     ]),
     ...(discussionLine === undefined ? [] : [discussionLine]),

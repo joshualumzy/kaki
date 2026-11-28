@@ -41,7 +41,10 @@ describe.skipIf(connectionString === undefined)('postgres account data deletion'
     await ensureAuthSchema(postgres.pool);
     await postgres.pool.query('create table if not exists meeting_state (id text primary key)');
     await postgres.pool.query(
-      'create table if not exists knowledge_chunks (workspace_id text not null, ref text not null)',
+      "create table if not exists knowledge_chunks (workspace_id text not null, source text not null default '', ref text not null default '')",
+    );
+    await postgres.pool.query(
+      'create table if not exists task_calendar_events (task_id text primary key, meeting_id text, workspace_id text not null)',
     );
     store = createPostgresAuthStore(postgres.pool);
     meetings = createPostgresMeetingStore(postgres.pool);
@@ -97,12 +100,12 @@ describe.skipIf(connectionString === undefined)('postgres account data deletion'
     await postgres.pool.query('insert into meeting_state (id) values ($1)', [meetingId]);
   }
 
-  async function chunk(workspaceId: string, ref: string): Promise<void> {
+  async function chunk(workspaceId: string, ref: string, source = 'notes'): Promise<void> {
     if (postgres === undefined) throw new Error('POSTGRES_URL is missing');
-    await postgres.pool.query('insert into knowledge_chunks (workspace_id, ref) values ($1, $2)', [
-      workspaceId,
-      ref,
-    ]);
+    await postgres.pool.query(
+      'insert into knowledge_chunks (workspace_id, source, ref) values ($1, $2, $3)',
+      [workspaceId, source, ref],
+    );
   }
 
   it('deletes every owned row in one transaction and revokes every session by user id', async () => {
@@ -310,6 +313,43 @@ describe.skipIf(connectionString === undefined)('postgres account data deletion'
     expect(claimIds).not.toContain(adaPractice.id);
     expect(claimIds).not.toContain(adaSampleReal.id);
     expect(claimIds).toContain(benPractice.id);
+  });
+
+  it("deletes the account's meetings' follow-up events and meeting records", async () => {
+    if (postgres === undefined) throw new Error('POSTGRES_URL is missing');
+    const ada = await account('Ada Records');
+    const ben = await account('Ben Records');
+    const adaPractice = await meetings.create({
+      workspaceId: SAMPLE_WORKSPACE_ID,
+      ownerUserId: ada.user.id,
+      title: 'Ada practice',
+      kind: 'practice',
+    });
+    const benPractice = await meetings.create({
+      workspaceId: SAMPLE_WORKSPACE_ID,
+      ownerUserId: ben.user.id,
+      title: 'Ben practice',
+      kind: 'practice',
+    });
+    for (const meeting of [adaPractice, benPractice]) {
+      await meetings.markEnded!(meeting.id, new Date().toISOString());
+      await postgres.pool.query(
+        'insert into task_calendar_events (task_id, meeting_id, workspace_id) values ($1, $2, $3)',
+        [`task-${meeting.id}`, meeting.id, SAMPLE_WORKSPACE_ID],
+      );
+      await chunk(SAMPLE_WORKSPACE_ID, `meeting:${meeting.id}`, 'meeting');
+    }
+
+    await deletion.deleteAccountData(ada.user.id);
+
+    const events = await postgres.pool.query<{ task_id: string }>(
+      'select task_id from task_calendar_events',
+    );
+    expect(events.rows.map((row) => row.task_id)).toEqual([`task-${benPractice.id}`]);
+    const meetingChunks = await postgres.pool.query<{ ref: string }>(
+      "select ref from knowledge_chunks where source = 'meeting'",
+    );
+    expect(meetingChunks.rows.map((row) => row.ref)).toEqual([`meeting:${benPractice.id}`]);
   });
 
   it('rolls everything back when a delete fails midway, and a retry finishes the job', async () => {

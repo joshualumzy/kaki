@@ -90,7 +90,7 @@ const npcs = scenario.npcs ?? [];
 
 const llm = llmFromEnv();
 if (llm?.stream === undefined && kind === 'practice') {
-  throw new Error('The AI attendees need an LLM: set KAKI_LLM_BASE_URL, KAKI_LLM_API_KEY and KAKI_LLM_MODEL in .env');
+  throw new Error('The AI attendees need an LLM: set SOCLAAS_LLM_API_KEY and/or FEIFEI_DEEPSEEK_API_KEY in .env (see .env.example)');
 }
 const stream = llm?.stream?.bind(llm) ?? (async function* unavailable(): AsyncIterable<string> {
   throw new Error('This meeting has no AI cast, so no spoken line should be asked for');
@@ -453,19 +453,25 @@ function wireServiceSocket(socket: WebSocket): void {
   const prepareMeeting = (request: PrepareRequest): void => {
     // The sync module is the only writer of the runner's meeting snapshot, and its generation fence
     // covers the whole fetch-and-prepare continuation: a superseded attempt never reaches the runner.
-    void meetingSync.prepare(request).then((outcome) => {
-      if (outcome.kind === 'prepared') {
-        log(`prepared meeting ${request.meetingId} for server Start attempt ${request.attempt}`);
-        acknowledge(request.requestId, request.attempt, request.meetingId, true);
-        return;
-      }
-      if (outcome.kind === 'superseded') {
-        log(`refused a stale prepare for meeting ${request.meetingId}: ${outcome.reason}`);
-        return;
-      }
-      logError(`the meeting failed to prepare for server Start attempt ${request.attempt}: ${outcome.reason}`);
-      acknowledge(request.requestId, request.attempt, request.meetingId, false, outcome.reason);
-    });
+    void meetingSync.prepare(request).then(
+      (outcome) => {
+        if (outcome.kind === 'prepared') {
+          log(`prepared meeting ${request.meetingId} for server Start attempt ${request.attempt}`);
+          acknowledge(request.requestId, request.attempt, request.meetingId, true);
+          return;
+        }
+        if (outcome.kind === 'superseded') {
+          log(`refused a stale prepare for meeting ${request.meetingId}: ${outcome.reason}`);
+          return;
+        }
+        logError(`the meeting failed to prepare for server Start attempt ${request.attempt}: ${outcome.reason}`);
+        acknowledge(request.requestId, request.attempt, request.meetingId, false, outcome.reason);
+      },
+      (error: unknown) => {
+        logError(`preparing meeting ${request.meetingId} failed: ${String(error)}`);
+        acknowledge(request.requestId, request.attempt, request.meetingId, false, String(error));
+      },
+    );
   };
 
   const onPrepare = (event: ServiceEvent): void => {

@@ -48,6 +48,17 @@ describe('createCueOrder', () => {
     expect(run).toHaveBeenCalledWith(false);
   });
 
+  it('logs a queued answer that throws instead of rejecting', async () => {
+    const order = createCueOrder();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    order.after(() => {
+      throw new Error('boom');
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errors).toHaveBeenCalledWith('kaki cues: a queued answer failed', expect.any(Error));
+    errors.mockRestore();
+  });
+
   it('only waits for the latest cue', async () => {
     const order = createCueOrder();
     const dones: Array<() => void> = [];

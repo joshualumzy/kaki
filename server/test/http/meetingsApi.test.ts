@@ -134,6 +134,59 @@ describe('meetings API', () => {
     });
   });
 
+  it('keeps the owner browser time zone with the meeting and ignores an invalid one', async () => {
+    const { base, store, meetings } = await buildApp();
+    const ada = await signIn(store, 'Ada');
+    const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
+
+    const created = await request(base, '/api/meetings', {
+      method: 'POST',
+      cookie: ada.cookie,
+      body: { workspaceId: team.workspace.id, title: 'Time zoned', timeZone: 'Pacific/Auckland' },
+    });
+    expect(created.status).toBe(200);
+    const { id } = (await created.json()) as { id: string };
+    expect((await meetings.get(id))?.timeZone).toBe('Pacific/Auckland');
+
+    const invalid = await request(base, '/api/meetings', {
+      method: 'POST',
+      cookie: ada.cookie,
+      body: { workspaceId: team.workspace.id, title: 'Bad zone', timeZone: 'Not/AZone' },
+    });
+    expect(invalid.status).toBe(200);
+    const { id: invalidId } = (await invalid.json()) as { id: string };
+    expect((await meetings.get(invalidId))?.timeZone).toBeNull();
+  });
+
+  it('never shows the owner email on the public join page', async () => {
+    const { base, store } = await buildApp();
+    const email = 'private-owner@example.com';
+    const user = await store.createGoogleUser({
+      googleSub: randomUUID(),
+      name: '',
+      email,
+    });
+    const token = randomUUID();
+    await store.createSession({
+      tokenHash: hashToken(token),
+      kind: 'user',
+      role: null,
+      meetingCode: null,
+      meetingId: null,
+      displayName: 'Owner',
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const team = await store.createWorkspace({ name: 'Team', createdBy: user.id });
+    const meeting = await createMeeting(base, `kaki_session=${token}`, team.workspace.id, 'Meeting');
+
+    const info = (await (
+      await request(base, `/api/meetings/${meeting.id}/info`)
+    ).json()) as Record<string, unknown>;
+    expect(info.ownerName).toBe('the meeting owner');
+    expect(JSON.stringify(info)).not.toContain(email);
+  });
+
   it('tells the link an ended meeting is over and points only its members at the notes', async () => {
     const { base, store, meetings } = await buildApp();
     const ada = await signIn(store, 'Ada');
@@ -321,6 +374,39 @@ describe('meetings API', () => {
     ).toBe(400);
   });
 
+  it('does not count successful guest joins against the limiter', async () => {
+    const { base, store } = await buildApp();
+    const ada = await signIn(store, 'Ada');
+    const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
+    const meeting = await createMeeting(base, ada.cookie, team.workspace.id, 'Meeting');
+
+    // More successful joins than the 20-attempt window allows, all accepted.
+    for (let i = 0; i < 25; i += 1) {
+      expect(
+        (await request(base, `/api/meetings/${meeting.id}/join`, {
+          method: 'POST',
+          body: { name: `Guest ${i}` },
+        })).status,
+      ).toBe(200);
+    }
+
+    // Bad names are still failed attempts, so enough of them do hit the limit.
+    for (let i = 0; i < 20; i += 1) {
+      expect(
+        (await request(base, `/api/meetings/${meeting.id}/join`, {
+          method: 'POST',
+          body: { name: '   ' },
+        })).status,
+      ).toBe(400);
+    }
+    expect(
+      (await request(base, `/api/meetings/${meeting.id}/join`, {
+        method: 'POST',
+        body: { name: 'Guest' },
+      })).status,
+    ).toBe(429);
+  });
+
   it('finds an open meeting by its code, and answers 404 plainly for a wrong or ended one', async () => {
     const { base, store, meetings } = await buildApp();
     const ada = await signIn(store, 'Ada');
@@ -434,6 +520,27 @@ describe('meetings API', () => {
     const app = apps[apps.length - 1]!;
     await app.registry.unload(first.id);
     expect((await state(third.id)).status).toBe(200);
+  });
+
+  it('does not count practice meetings against the daily real-meeting cap', async () => {
+    const { base, store } = await buildApp({ maxMeetingsPerDay: 2 });
+    const ada = await signIn(store, 'Ada');
+    const team = await store.createWorkspace({ name: 'Team', createdBy: ada.user.id });
+
+    // Signed-in practice rooms are stored with Ada's owner id and kind 'practice'.
+    for (let i = 0; i < 3; i += 1) {
+      expect((await request(base, '/api/practice', { method: 'POST', cookie: ada.cookie })).status).toBe(200);
+    }
+
+    await createMeeting(base, ada.cookie, team.workspace.id, 'One');
+    await createMeeting(base, ada.cookie, team.workspace.id, 'Two');
+    expect(
+      (await request(base, '/api/meetings', {
+        method: 'POST',
+        cookie: ada.cookie,
+        body: { workspaceId: team.workspace.id, title: 'Three' },
+      })).status,
+    ).toBe(503);
   });
 
   it('caps how many meetings one owner creates in a day, without limiting another owner', async () => {

@@ -42,6 +42,8 @@ export interface CalendarModuleOptions {
   timeoutMs?: number;
   /** Today as YYYY-MM-DD; tests fix it. */
   today?: () => string;
+  /** The meeting owner's IANA time zone for "today"; absent or invalid falls back to Asia/Singapore. */
+  timeZone?: string;
   /** The durable per-event lifecycle used by the running app for approved follow-ups. */
   events?: TaskCalendarLifecycle;
   /** The workspace this module's meeting belongs to, so a follow-up is found by its deletion. */
@@ -613,6 +615,26 @@ export async function viewEvent(
   };
 }
 
+const DEFAULT_TIME_ZONE = 'Asia/Singapore';
+
+/** A usable IANA time zone, or undefined when the value is empty or not one Intl accepts. */
+export function validTimeZone(value: string | null | undefined): string | undefined {
+  const zone = value?.trim();
+  if (zone === undefined || zone === '') return undefined;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }).format();
+    return zone;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Today (YYYY-MM-DD) in a meeting's time zone, falling back to the shipped default zone. */
+export function localToday(timeZone?: string | null, now: Date = new Date()): string {
+  const zone = validTimeZone(timeZone) ?? DEFAULT_TIME_ZONE;
+  return now.toLocaleDateString('en-CA', { timeZone: zone });
+}
+
 /** Today and the next 21 days, each as "Tuesday 2026-11-03", so the model looks dates up instead of counting. */
 export function upcomingDays(date: string, count = 22): string[] {
   const base = new Date(`${date}T00:00:00Z`);
@@ -641,7 +663,8 @@ export function createCalendarModule({
   calendar,
   fetchImpl = fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
-  today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Singapore' }),
+  today,
+  timeZone,
   events,
   workspaceId,
 }: CalendarModuleOptions = {}): KakiModule {
@@ -663,7 +686,7 @@ export function createCalendarModule({
       requireSettings(tools);
       if (llm === undefined) throw new ActionError('The LLM is not configured, so the event cannot be drafted');
 
-      const date = today();
+      const date = today?.() ?? localToday(timeZone);
       const upcoming = upcomingDays(date);
       const messages: ChatMessage[] = [
         {

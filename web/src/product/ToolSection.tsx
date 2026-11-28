@@ -357,18 +357,21 @@ export function ToolSection({ workspace, canEdit, onChange }: ToolSectionProps) 
         <h2 className="product-section-title">Tools</h2>
         <p className="product-note">This workspace is read-only; its tools are built in.</p>
         <ul className="product-tools">
-          {TOOLS.map((spec) => (
-            <li key={spec.kind} className="product-tool">
-              <div className="product-tool-head">
-                <div>
-                  <p className="product-row-title">{spec.label}</p>
-                  <p className="product-tool-status" data-connected="true">
-                    Built in
-                  </p>
+          {TOOLS.map((spec) => {
+            const builtIn = workspace.tools.find((tool) => tool.kind === spec.kind)?.connected === true;
+            return (
+              <li key={spec.kind} className="product-tool">
+                <div className="product-tool-head">
+                  <div>
+                    <p className="product-row-title">{spec.label}</p>
+                    <p className="product-tool-status" data-connected={builtIn}>
+                      {builtIn ? 'Built in' : 'Not configured'}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       </section>
     );

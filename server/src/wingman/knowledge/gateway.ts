@@ -1,3 +1,10 @@
+import {
+  llmProviderKeyName,
+  llmSlotsFromEnv,
+  providerSettings,
+  rejectOldLlmEnv,
+} from '../../services/llm';
+
 const EMBED_TIMEOUT_MS = 120_000;
 const CHAT_TIMEOUT_MS = 120_000;
 const EMBED_BATCH_SIZE = 16;
@@ -14,29 +21,32 @@ export interface GatewayConfig {
   embedDimensions?: number;
 }
 
-const DEFAULT_CHAT_MODEL = 'x-test-2';
-const DEFAULT_EMBED_MODEL = 'bge-m3';
+const DEFAULT_EMBED_MODEL = 'qwen3-embedding';
 
-/** The missing env variable names, in the order they are reported. */
+/** The missing secret names: the main LLM's key and the soclaas key that embeddings always use. */
 export function missingGatewayEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-  return ['KAKI_LLM_BASE_URL', 'KAKI_LLM_API_KEY'].filter((key) => !env[key]);
+  const required = new Set<string>(['SOCLAAS_LLM_API_KEY']);
+  const slots = llmSlotsFromEnv(env);
+  required.add(llmProviderKeyName(slots.main));
+  return [...required].filter((key) => (env[key] ?? '').trim() === '');
 }
 
 /** Read the gateway settings, or undefined when the keys are not configured. */
 export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayConfig | undefined {
+  rejectOldLlmEnv(env);
   if (missingGatewayEnv(env).length > 0) return undefined;
-  const baseUrl = (env.KAKI_LLM_BASE_URL as string).replace(/\/+$/, '');
-  const apiKey = env.KAKI_LLM_API_KEY as string;
-  const fallbackUrl = env.KAKI_LLM_FALLBACK_BASE_URL?.replace(/\/+$/, '');
-  const fallbackKey = env.KAKI_LLM_FALLBACK_API_KEY;
+  const slots = llmSlotsFromEnv(env);
+  const chat = providerSettings(slots.main, env);
+  const soclaas = providerSettings('soclaas', env);
   return {
-    baseUrl,
-    apiKey,
-    embedBaseUrl: env.KAKI_EMBED_BASE_URL?.replace(/\/+$/, '') || fallbackUrl || baseUrl,
-    embedApiKey: env.KAKI_EMBED_API_KEY || fallbackKey || apiKey,
-    chatModel: env.KAKI_LLM_MODEL || DEFAULT_CHAT_MODEL,
+    baseUrl: chat.baseUrl.replace(/\/+$/, ''),
+    apiKey: chat.apiKey,
+    // Embeddings always use the soclaas provider, whatever fills the chat slots.
+    embedBaseUrl: soclaas.baseUrl.replace(/\/+$/, ''),
+    embedApiKey: soclaas.apiKey,
+    chatModel: chat.model,
     embedModel: env.KAKI_EMBED_MODEL || DEFAULT_EMBED_MODEL,
-    ...(env.KAKI_EMBED_DIMENSIONS ? { embedDimensions: parseEmbedDimensions(env.KAKI_EMBED_DIMENSIONS) } : {}),
+    embedDimensions: parseEmbedDimensions(env.KAKI_EMBED_DIMENSIONS ?? '1024'),
   };
 }
 
@@ -50,7 +60,7 @@ function parseEmbedDimensions(raw: string): number {
 
 function requireConfig(config: GatewayConfig | undefined): GatewayConfig {
   if (config === undefined) {
-    throw new Error(`Company search needs KAKI_LLM_BASE_URL and KAKI_LLM_API_KEY (${missingGatewayEnv().join(', ') || 'not configured'})`);
+    throw new Error(`Company search needs the soclaas key and the main provider's key (${missingGatewayEnv().join(', ') || 'not configured'})`);
   }
   return config;
 }

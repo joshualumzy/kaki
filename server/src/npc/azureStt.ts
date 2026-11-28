@@ -155,7 +155,9 @@ export function createAzureStt(key: string, region: string, options: AzureSttOpt
         },
         cancel() {
           closeStream();
-          void dispose(finishTimeoutMs);
+          void dispose(finishTimeoutMs).catch((error: unknown) =>
+            console.error('kaki speech: closing the recogniser failed', error),
+          );
         },
       };
     },

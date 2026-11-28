@@ -3,7 +3,7 @@
  * need the guest at all, and writes the short line if they do. The regex choices below are only the
  * logged backstop for a failed call, never the way a meaning is guessed.
  */
-import { createOpenAiLlm, parseJsonReply, reasoningControlFromEnv, type ChatMessage, type LlmClient } from '../server/src/services/llm';
+import { createOpenAiLlm, llmSlotsFromEnv, parseJsonReply, providerSettings, type ChatMessage, type LlmClient } from '../server/src/services/llm';
 import type { Scenario } from '@kaki/shared';
 import type { Line } from './live-playtest';
 import { modelFailureKind } from './lib/playtest';
@@ -185,15 +185,12 @@ export async function decideRoomReply(request: RoomReplyRequest, model: RoomRepl
 
 /** The same LLM configuration the AI visitor uses, built once by the CLI entry. */
 export function roomReplyModelFromEnv(env: NodeJS.ProcessEnv = process.env): RoomReplyModel {
-  const baseUrl = env.KAKI_LLM_BASE_URL;
-  const apiKey = env.KAKI_LLM_API_KEY;
-  const model = env.KAKI_LLM_MODEL;
-  // Without a model the robot cannot judge what the room says, so the run would not test anything real.
-  if (!baseUrl || !apiKey || !model) throw new Error('The playtest robot needs KAKI_LLM_BASE_URL, KAKI_LLM_API_KEY and KAKI_LLM_MODEL to read the room');
+  // Without the main provider the robot cannot judge what the room says, so the run would not test anything real.
+  const settings = providerSettings(llmSlotsFromEnv(env).main, env);
   return createOpenAiLlm({
-    baseUrl,
-    apiKey,
-    model,
-    reasoningControl: reasoningControlFromEnv(env.KAKI_LLM_REASONING_CONTROL, 'KAKI_LLM_REASONING_CONTROL'),
+    baseUrl: settings.baseUrl,
+    apiKey: settings.apiKey,
+    model: settings.model,
+    reasoningControl: settings.reasoningControl,
   });
 }

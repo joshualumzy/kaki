@@ -9,6 +9,8 @@ import { Pool } from 'pg';
 import { ensureMeetingsSchema, ensureWorkspaceToolsSchema } from './auth/schema';
 import { createPostgresMeetingStore, type MeetingStore } from './meeting/registry';
 import type { MeetingPersistence } from './persist/persistence';
+import { proxyRateLimitWarning } from './http/proxyWarning';
+import { assertLlmEnv } from './services/llm';
 import { logMissingSecretKey } from './workspace/secrets';
 import { createPostgresWorkspaceToolStore, type WorkspaceToolStore } from './workspace/tools';
 import { createPostgresAccountDataDeletion } from './account/deleteAccountData';
@@ -17,6 +19,13 @@ import { createPostgresTaskCalendarEventStore } from './meeting/taskCalendarEven
 
 logMissingActionConfig();
 logMissingSecretKey();
+assertLlmEnv();
+
+// A stray rejected promise must never take the server down: log it loudly and keep serving.
+process.on('unhandledRejection', (reason) => {
+  const detail = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
+  console.error(`kaki server: unhandled promise rejection (still serving)\n${detail}`);
+});
 
 const rawPort = process.env.PORT ?? '3001';
 const port = Number(rawPort);
@@ -58,6 +67,8 @@ if (postgresUrl !== undefined && postgresUrl !== '') {
   };
 }
 const authEnabled = process.env.KAKI_AUTH === '1';
+const proxyWarning = proxyRateLimitWarning(process.env);
+if (proxyWarning !== undefined) console.warn(`kaki server: ${proxyWarning}`);
 const auth = authEnabled ? await createAuthFromEnv() : undefined;
 const accountDeletion =
   auth !== undefined &&

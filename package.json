@@ -22,7 +22,6 @@
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "llm:use": "tsx scripts/llm-use.ts",
     "eval:notetaker": "tsx server/src/host/evalNotetaker.ts",
     "eval:ami:convert": "tsx server/src/host/eval/convertAmi.ts",
     "eval:key": "tsx scripts/eval-key-judge.ts",

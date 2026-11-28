@@ -145,6 +145,7 @@ describe('NewMeetingPage', () => {
       workspaceId: 'ws-1',
       title: 'Weekly sync',
       pace: { quietCheckAfter: 120, comingUpBefore: 60 },
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
     expect(bodies[0]).not.toHaveProperty('scheduledFor');
     expect(window.localStorage.getItem(DRAFT_KEY)).toBeNull();

@@ -109,10 +109,11 @@ If an AI colleague cuts itself off, raise `NPC_VAD_LEAK_MARGIN` or `NPC_VAD_GUAR
 
 ### LLM settings
 
-The primary and fallback LLMs are both OpenAI-compatible, and the fallback takes over when the primary fails. `npm run llm:use -- school` (or `direct`) moves the school gateway and the direct DeepSeek API between the `KAKI_LLM_*` and `KAKI_LLM_FALLBACK_*` slots; restart the stack afterwards.
+Two providers, **soclaas** (the school gateway) and **deepseek** (the direct DeepSeek API), are both OpenAI-compatible. `KAKI_LLM_MAIN` (default `soclaas`) and `KAKI_LLM_BACKUP` (default `deepseek`; `none` allowed) choose which fills each slot, and the backup takes over when the main fails. Each provider has `*_LLM_BASE_URL`, `*_LLM_MODEL` and `*_LLM_REASONING_CONTROL` settings with defaults in code; only `SOCLAAS_LLM_API_KEY` and `FEIFEI_DEEPSEEK_API_KEY` are required. Changing a slot is editing `KAKI_LLM_MAIN` or `KAKI_LLM_BACKUP`.
 
-- `KAKI_LLM_REASONING_CONTROL`, `KAKI_LLM_FALLBACK_REASONING_CONTROL` and `KAKI_NOTETAKER_LLM_REASONING_CONTROL` force `reasoning_effort` on or off. Set them when a DeepSeek model is served under a name without "deepseek"; when unset, Kaki sends it only for model names containing "deepseek".
+- `SOCLAAS_LLM_REASONING_CONTROL` and `DEEPSEEK_LLM_REASONING_CONTROL` force `reasoning_effort` on or off (default on). The notetaker uses the main provider's switch. Accepts true/false or 1/0.
 - `KAKI_LLM_FIRST_CHUNK_MS` (default 12 seconds) and `KAKI_LLM_IDLE_MS` (default 10 seconds) are a streamed reply's first-chunk and between-chunk deadlines. `KAKI_LLM_TIMEOUT_MS` is the whole-request timeout for a non-streamed `complete` call.
+- Company search embeddings always use the soclaas provider: `SOCLAAS_LLM_BASE_URL` and `SOCLAAS_LLM_API_KEY`, with `KAKI_EMBED_MODEL` (default `qwen3-embedding`) and `KAKI_EMBED_DIMENSIONS` (must be 1024).
 
 ### Fault drills (`KAKI_FAULT`)
 

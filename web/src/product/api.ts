@@ -556,12 +556,17 @@ export async function disconnectTool(workspaceId: string, kind: string): Promise
 }
 
 export async function createMeeting(input: CreateMeetingInput): Promise<MeetingCreated> {
+  // The meeting keeps the owner browser's zone, so a drawn calendar event's "today" is their day.
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const response = await request(
     '/api/meetings',
     {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        ...(typeof timeZone === 'string' && timeZone !== '' ? { timeZone } : {}),
+      }),
     },
   );
   const body = await readJson(response);

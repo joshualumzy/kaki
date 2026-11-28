@@ -611,9 +611,16 @@ export function createWingmanModule(options: WingmanModuleOptions = {}): KakiMod
             catchupInFlight.set(key, token);
             // Mark the catch-up sent only once it is actually published. If the model finishes
             // during a pause, the result is discarded and resume asks for it again.
-            void fireCatchup(agendaIndex, item.title, person, question, key, token).finally(() => {
-              if (catchupInFlight.get(key) === token) catchupInFlight.delete(key);
-            });
+            void fireCatchup(agendaIndex, item.title, person, question, key, token)
+              .catch((error: unknown) => {
+                console.error(
+                  `kaki wingman: the catch-up for ${person.role} on "${item.title}" failed`,
+                  error,
+                );
+              })
+              .finally(() => {
+                if (catchupInFlight.get(key) === token) catchupInFlight.delete(key);
+              });
           }
         }
 
@@ -658,13 +665,17 @@ export function createWingmanModule(options: WingmanModuleOptions = {}): KakiMod
       function scheduleAskedCheck(): void {
         if (llm === undefined || stopped) return;
         if (askedCheckDelayMs <= 0) {
-          void runAskedCheck();
+          void runAskedCheck().catch((error: unknown) =>
+            console.error('kaki wingman: the direct-question check failed', error),
+          );
           return;
         }
         if (askedTimer !== undefined) return;
         askedTimer = setTimeout(() => {
           askedTimer = undefined;
-          void runAskedCheck();
+          void runAskedCheck().catch((error: unknown) =>
+            console.error('kaki wingman: the direct-question check failed', error),
+          );
         }, askedCheckDelayMs);
         askedTimer.unref?.();
       }
@@ -1085,7 +1096,11 @@ export function createWingmanModule(options: WingmanModuleOptions = {}): KakiMod
         generation += 1;
         unsubscribe();
         if (askedTimer !== undefined) clearTimeout(askedTimer);
-        if (pool) void pool.end();
+        if (pool) {
+          void pool.end().catch((error: unknown) =>
+            console.error('kaki wingman: closing the knowledge pool failed', error),
+          );
+        }
       };
     },
   };

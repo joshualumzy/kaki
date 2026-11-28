@@ -556,7 +556,10 @@ export function createMeetingModule({
               hub,
               speed,
               onAgenda: (index) => clock.advanceTo(index),
-              onEnd: () => void endMeeting(),
+              onEnd: () =>
+                void endMeeting().catch((error: unknown) =>
+                  console.error('kaki host: ending the replayed meeting failed', error),
+                ),
             });
           },
           (error: unknown) => console.error('kaki host: could not start the replay', error),

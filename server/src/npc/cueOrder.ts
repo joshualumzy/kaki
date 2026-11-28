@@ -23,7 +23,9 @@ export function createCueOrder(timeoutMs = 25_000): {
       });
     },
     after(run) {
-      void pending.then(run);
+      void pending.then(run).catch((error: unknown) => {
+        console.error('kaki cues: a queued answer failed', error);
+      });
     },
   };
 }

@@ -128,6 +128,7 @@ export default function Meeting({
   initialCode,
   meetingId,
   practiceMeetingId,
+  workspaceId,
   onNewPractice,
   autoStart = false,
 }: {
@@ -137,6 +138,8 @@ export default function Meeting({
   meetingId?: string;
   /** This visitor's own practice meeting, resolved from their cookie before the room mounts. */
   practiceMeetingId?: string;
+  /** The workspace a signed-in practice's saved minutes live in. */
+  workspaceId?: string;
   /** True when the visitor is signed in, so their practice minutes can be kept in their history. */
   signedIn?: boolean;
   /** Asks the practice page for a fresh practice meeting, without reloading the page. */
@@ -211,6 +214,12 @@ export default function Meeting({
   // A real meeting has no role picker: the signed-in person's Google name (or the guest name the
   // server recorded) is used, and the room takes a free person seat automatically.
   const realMeetingId = real ? meetingId : undefined;
+  // A signed-in visitor's practice minutes are saved in their sample-workspace history, so the
+  // way back can open them there. A signed-out practice has no saved history to open.
+  const practiceMinutesHref =
+    practice && signedIn && practiceMeetingId !== undefined && workspaceId !== undefined && workspaceId !== ''
+      ? `/workspaces/${encodeURIComponent(workspaceId)}/meetings/${encodeURIComponent(practiceMeetingId)}`
+      : undefined;
   const storedReal = useMemo(
     () => (realMeetingId === undefined ? {} : readRealJoin(realMeetingId)),
     [realMeetingId],
@@ -453,7 +462,9 @@ export default function Meeting({
     return (
       <LeftScreen
         meetingTitle={scenario.meetingTitle}
-        minutesHref={realMeetingId === undefined ? '#minutes' : `/m/${encodeURIComponent(realMeetingId)}`}
+        minutesHref={
+          realMeetingId === undefined ? practiceMinutesHref : `/m/${encodeURIComponent(realMeetingId)}`
+        }
         onRejoin={() => {
           const target = leftSession;
           setLeft(false);
@@ -842,7 +853,7 @@ function LeftScreen({
   onRejoin,
 }: {
   meetingTitle: string;
-  minutesHref: string;
+  minutesHref?: string;
   onRejoin(): void;
 }) {
   return (
@@ -858,9 +869,11 @@ function LeftScreen({
         <button type="button" className="kd-go" onClick={onRejoin}>
           Rejoin
         </button>
-        <a className="kd-go kd-go-secondary" href={minutesHref}>
-          See the meeting minutes
-        </a>
+        {minutesHref === undefined ? null : (
+          <a className="kd-go kd-go-secondary" href={minutesHref}>
+            See the meeting minutes
+          </a>
+        )}
       </div>
     </div>
   );

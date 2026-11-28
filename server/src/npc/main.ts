@@ -1,14 +1,23 @@
 // Must stay the first import: later modules read process.env as they load.
 import '../env';
 import { WebSocket } from 'ws';
+import { assertLlmEnv } from '../services/llm';
 import { startRunnerMeeting, type RunnerMeetingHandle } from './runnerForMeeting';
 import { createServiceChannel } from './serviceChannel';
+
+assertLlmEnv();
 
 /** `npm run npc`: one process that follows the server's control channel and runs every open meeting. */
 
 const log = (message: string): void => console.log(`[npc ${new Date().toISOString().slice(11, 23)}] ${message}`);
 const logError = (message: string): void =>
   console.error(`[npc ${new Date().toISOString().slice(11, 23)}] ${message}`);
+
+// A stray rejected promise must never stop the AI runner: log it loudly and keep going.
+process.on('unhandledRejection', (reason) => {
+  const detail = reason instanceof Error ? reason.stack ?? reason.message : String(reason);
+  console.error(`[npc ${new Date().toISOString().slice(11, 23)}] unhandled promise rejection (still running)\n${detail}`);
+});
 
 const kakiUrl = process.env.KAKI_URL || `http://localhost:${process.env.PORT ?? '3001'}`;
 const serviceToken = process.env.KAKI_SERVICE_TOKEN?.trim();

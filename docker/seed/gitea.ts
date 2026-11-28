@@ -48,7 +48,13 @@ async function checkAdmin(env: Env, auth: string): Promise<number> {
   return response.status;
 }
 
-function createUser(env: Env, username: string, email: string, admin = false): void {
+function createUser(
+  env: Env,
+  username: string,
+  email: string,
+  admin = false,
+  fullName?: string,
+): void {
   try {
     execFileSync(
       'docker',
@@ -72,6 +78,7 @@ function createUser(env: Env, username: string, email: string, admin = false): v
         '--email',
         email,
         ...(admin ? ['--admin'] : []),
+        ...(fullName === undefined ? [] : ['--full-name', fullName]),
         '--must-change-password=false',
       ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
@@ -123,7 +130,7 @@ function ensureTeamUsers(env: Env): void {
     ['daniel', 'daniel@team.example'],
     ['sam', 'sam@team.example'],
   ] as const) {
-    createUser(env, username, email, true);
+    createUser(env, username, email, true, username === 'demo' ? 'Demo visitor' : undefined);
     setUserPassword(username, 'demo');
   }
   setUserPassword(env.GITEA_ADMIN_USER, env.GITEA_ADMIN_PASSWORD);
@@ -326,6 +333,11 @@ export async function seedGitea(env: Env, seed: GiteaSeed, organisation: string)
   const basic = await ensureAdmin(env);
   ensureTeamUsers(env);
   const token = await ensureToken(env, basic);
+  // The shared demo account keeps one fixed display name, whatever visitor joins a practice.
+  await api(env, '/admin/users/demo', token, jsonBody('PATCH', {
+    full_name: 'Demo visitor',
+    login_name: 'demo',
+  })).catch(() => undefined);
   await ensureOrg(env, token, organisation);
   const repo = await ensureRepo(env, token, seed);
   const labels = await ensureLabels(env, token, repo, seed);

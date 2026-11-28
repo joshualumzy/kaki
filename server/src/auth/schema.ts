@@ -217,6 +217,7 @@ async function migrateMeetingsSchema(pool: Pool): Promise<void> {
         title text not null,
         kind text not null default 'real',
         scheduled_for timestamptz,
+        time_zone text,
         agenda jsonb,
         pace jsonb,
         created_at timestamptz not null default now(),
@@ -235,6 +236,8 @@ async function migrateMeetingsSchema(pool: Pool): Promise<void> {
     await client.query('alter table meetings add column if not exists minutes_publish_error text');
     await client.query('alter table meetings add column if not exists agenda jsonb');
     await client.query('alter table meetings add column if not exists pace jsonb');
+    // The owner browser's IANA time zone, so a drawn calendar event's "today" is their day.
+    await client.query('alter table meetings add column if not exists time_zone text');
     // One workspace calendar event per meeting. Its UID is derived from the meeting id and its
     // SEQUENCE is kept here, so an edit replaces the same event instead of adding a second one.
     await client.query(`

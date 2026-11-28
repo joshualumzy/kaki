@@ -429,48 +429,190 @@ export function createFakeLlm(
   };
 }
 
+/** The two LLM providers. A slot names one of these; only the backup may name `none`. */
+export type LlmProviderName = 'soclaas' | 'deepseek';
+
+interface ProviderDefinition {
+  keyName: string;
+  baseEnvName: string;
+  modelEnvName: string;
+  reasoningEnvName: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+}
+
+const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
+  soclaas: {
+    keyName: 'SOCLAAS_LLM_API_KEY',
+    baseEnvName: 'SOCLAAS_LLM_BASE_URL',
+    modelEnvName: 'SOCLAAS_LLM_MODEL',
+    reasoningEnvName: 'SOCLAAS_LLM_REASONING_CONTROL',
+    defaultBaseUrl: 'https://soclaas-api.comp.nus.edu.sg/v1',
+    defaultModel: 'qwen3.6:35b',
+  },
+  deepseek: {
+    keyName: 'FEIFEI_DEEPSEEK_API_KEY',
+    baseEnvName: 'DEEPSEEK_LLM_BASE_URL',
+    modelEnvName: 'DEEPSEEK_LLM_MODEL',
+    reasoningEnvName: 'DEEPSEEK_LLM_REASONING_CONTROL',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-flash',
+  },
+};
+
+/** One provider's fully-resolved settings. */
+export interface LlmProviderSettings {
+  name: LlmProviderName;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  reasoningControl: boolean;
+}
+
+/** The old slot setting names, and the provider setting that replaces each. */
+const OLD_LLM_ENV_NAMES: Record<string, string> = {
+  KAKI_LLM_BASE_URL: 'SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL',
+  KAKI_LLM_API_KEY: 'SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY',
+  KAKI_LLM_MODEL: 'SOCLAAS_LLM_MODEL or DEEPSEEK_LLM_MODEL',
+  KAKI_LLM_REASONING_CONTROL: 'SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL',
+  KAKI_LLM_FALLBACK_BASE_URL: 'DEEPSEEK_LLM_BASE_URL',
+  KAKI_LLM_FALLBACK_API_KEY: 'FEIFEI_DEEPSEEK_API_KEY',
+  KAKI_LLM_FALLBACK_MODEL: 'DEEPSEEK_LLM_MODEL',
+  KAKI_LLM_FALLBACK_REASONING_CONTROL: 'DEEPSEEK_LLM_REASONING_CONTROL',
+  KAKI_EMBED_BASE_URL: 'SOCLAAS_LLM_BASE_URL',
+  KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY',
+  KAKI_NOTETAKER_LLM_BASE_URL: 'the main provider\'s base URL (SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)',
+  KAKI_NOTETAKER_LLM_API_KEY: 'the main provider\'s key (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY)',
+  KAKI_NOTETAKER_LLM_REASONING_CONTROL:
+    'the main provider\'s switch (SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL)',
+};
+
+/** Throw when an old slot setting is still present: it must never be silently ignored. */
+export function rejectOldLlmEnv(env: NodeJS.ProcessEnv = process.env): void {
+  const found = Object.keys(OLD_LLM_ENV_NAMES).filter((name) => (env[name] ?? '').trim() !== '');
+  if (found.length === 0) return;
+  throw new Error(
+    `kaki llm: ${found
+      .map((name) => `${name} is no longer used; use ${OLD_LLM_ENV_NAMES[name]}`)
+      .join('; ')}`,
+  );
+}
+
+/** True when the value names an LLM provider. */
+export function isLlmProviderName(value: string): value is LlmProviderName {
+  return value === 'soclaas' || value === 'deepseek';
+}
+
+function slotFromEnv(
+  raw: string | undefined,
+  name: string,
+  fallback: LlmProviderName,
+  allowNone: boolean,
+): LlmProviderName | 'none' {
+  const value = raw?.trim().toLowerCase();
+  if (value === undefined || value === '') return fallback;
+  if (allowNone && value === 'none') return 'none';
+  if (isLlmProviderName(value)) return value;
+  throw new Error(
+    `Invalid ${name}: ${raw} (choose ${allowNone ? 'soclaas, deepseek or none' : 'soclaas or deepseek'})`,
+  );
+}
+
+/** Which provider fills the main and backup slots. */
+export function llmSlotsFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): { main: LlmProviderName; backup: LlmProviderName | 'none' } {
+  return {
+    main: slotFromEnv(env.KAKI_LLM_MAIN, 'KAKI_LLM_MAIN', 'soclaas', false) as LlmProviderName,
+    backup: slotFromEnv(env.KAKI_LLM_BACKUP, 'KAKI_LLM_BACKUP', 'deepseek', true),
+  };
+}
+
+/** The secret setting name one provider needs. */
+export function llmProviderKeyName(name: LlmProviderName): string {
+  return LLM_PROVIDERS[name].keyName;
+}
+
+/** One provider's settings with its defaults; throws when its secret is missing. */
+export function providerSettings(
+  name: LlmProviderName,
+  env: NodeJS.ProcessEnv = process.env,
+): LlmProviderSettings {
+  const definition = LLM_PROVIDERS[name];
+  const apiKey = env[definition.keyName]?.trim();
+  if (apiKey === undefined || apiKey === '') {
+    throw new Error(`kaki llm: ${definition.keyName} is not set (needed by the ${name} provider)`);
+  }
+  return {
+    name,
+    baseUrl: env[definition.baseEnvName]?.trim() || definition.defaultBaseUrl,
+    apiKey,
+    model: env[definition.modelEnvName]?.trim() || definition.defaultModel,
+    reasoningControl:
+      reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ?? true,
+  };
+}
+
+/** Every secret the chosen slots and the always-soclaas embeddings need. */
+export function requiredLlmSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
+  const slots = llmSlotsFromEnv(env);
+  const names = new Set<string>([LLM_PROVIDERS.soclaas.keyName, LLM_PROVIDERS[slots.main].keyName]);
+  if (slots.backup !== 'none') names.add(LLM_PROVIDERS[slots.backup].keyName);
+  return [...names];
+}
+
 /**
- * Build the client from KAKI_LLM_BASE_URL, KAKI_LLM_API_KEY and KAKI_LLM_MODEL.
- * If KAKI_LLM_FALLBACK_BASE_URL, KAKI_LLM_FALLBACK_API_KEY and KAKI_LLM_FALLBACK_MODEL are also set,
- * automatically retries on the fallback LLM whenever the primary LLM fails (e.g. out of credits / HTTP 402/429/5xx).
- * Returns undefined when any primary var is missing, so callers can run without an LLM.
+ * The startup check: reject old slot names, validate the slot choices, and name every missing
+ * provider secret. A warning is not enough: a chosen provider without its key cannot run.
+ */
+export function assertLlmEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): { main: LlmProviderName; backup: LlmProviderName | 'none' } {
+  rejectOldLlmEnv(env);
+  const slots = llmSlotsFromEnv(env);
+  const missing = requiredLlmSecrets(env).filter((name) => (env[name] ?? '').trim() === '');
+  if (missing.length > 0) {
+    throw new Error(
+      `kaki llm: missing required provider secrets: ${missing.join(', ')}. Set them, or choose providers with KAKI_LLM_MAIN / KAKI_LLM_BACKUP (the backup may be "none"); see .env.example.`,
+    );
+  }
+  return slots;
+}
+
+/**
+ * Build the shared client from KAKI_LLM_MAIN and KAKI_LLM_BACKUP. The backup is used automatically
+ * when the main provider fails. Returns undefined when the main provider's key is absent, so a
+ * caller can still run without an LLM; startup uses assertLlmEnv to refuse that in production.
  */
 export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
-  const baseUrl = env.KAKI_LLM_BASE_URL;
-  const apiKey = env.KAKI_LLM_API_KEY;
-  const model = env.KAKI_LLM_MODEL;
-  if (!baseUrl || !apiKey || !model) return undefined;
-
-  const rawTimeout = env.KAKI_LLM_TIMEOUT_MS;
-  const timeoutMs = positiveIntegerFromEnv(rawTimeout, 'KAKI_LLM_TIMEOUT_MS');
+  rejectOldLlmEnv(env);
+  const slots = llmSlotsFromEnv(env);
+  const timeoutMs = positiveIntegerFromEnv(env.KAKI_LLM_TIMEOUT_MS, 'KAKI_LLM_TIMEOUT_MS');
   const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
   const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
+  // A missing key means "no LLM configured"; a malformed setting must still throw by name.
+  if ((env[llmProviderKeyName(slots.main)] ?? '').trim() === '') return undefined;
+  const primarySettings = providerSettings(slots.main, env);
   const primary = createOpenAiLlm({
-    baseUrl,
-    apiKey,
-    model,
+    baseUrl: primarySettings.baseUrl,
+    apiKey: primarySettings.apiKey,
+    model: primarySettings.model,
     timeoutMs,
     firstChunkMs,
     idleMs,
-    reasoningControl: reasoningControlFromEnv(env.KAKI_LLM_REASONING_CONTROL, 'KAKI_LLM_REASONING_CONTROL'),
+    reasoningControl: primarySettings.reasoningControl,
   });
-
-  const fallbackBaseUrl = env.KAKI_LLM_FALLBACK_BASE_URL;
-  const fallbackApiKey = env.KAKI_LLM_FALLBACK_API_KEY;
-  const fallbackModel = env.KAKI_LLM_FALLBACK_MODEL;
-  if (!fallbackBaseUrl || !fallbackApiKey || !fallbackModel) return primary;
-
+  if (slots.backup === 'none') return primary;
+  if ((env[llmProviderKeyName(slots.backup)] ?? '').trim() === '') return primary;
+  const backupSettings = providerSettings(slots.backup, env);
   const fallback = createOpenAiLlm({
-    baseUrl: fallbackBaseUrl,
-    apiKey: fallbackApiKey,
-    model: fallbackModel,
+    baseUrl: backupSettings.baseUrl,
+    apiKey: backupSettings.apiKey,
+    model: backupSettings.model,
     timeoutMs,
     firstChunkMs,
     idleMs,
-    reasoningControl: reasoningControlFromEnv(
-      env.KAKI_LLM_FALLBACK_REASONING_CONTROL,
-      'KAKI_LLM_FALLBACK_REASONING_CONTROL',
-    ),
+    reasoningControl: backupSettings.reasoningControl,
   });
 
   return {
@@ -479,7 +621,7 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | un
         return await primary.complete(messages, options);
       } catch (error) {
         if (options?.signal?.aborted === true) throw error;
-        console.warn(fallbackWarning(model, error, fallbackModel));
+        console.warn(fallbackWarning(primarySettings.model, error, backupSettings.model));
         return await fallback.complete(messages, options);
       }
     },
@@ -501,44 +643,38 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | un
         }
       } catch (error) {
         if (yieldedAny || options?.signal?.aborted === true || fallback.stream === undefined) throw error;
-        console.warn(fallbackWarning(model, error, fallbackModel));
+        console.warn(fallbackWarning(primarySettings.model, error, backupSettings.model));
         yield* fallback.stream(messages, options);
       }
     },
   };
 }
 
+/** The default model for the background notetaker when KAKI_NOTETAKER_LLM_MODEL is unset. */
+export const DEFAULT_NOTETAKER_MODEL = 'qwen3.6:35b';
+
 /**
- * The notetaker's client. It runs in the background, so it can use a dedicated model or gateway
- * separate from the real-time voice NPCs: KAKI_NOTETAKER_LLM_BASE_URL, KAKI_NOTETAKER_LLM_API_KEY,
- * KAKI_NOTETAKER_LLM_MODEL, and KAKI_NOTETAKER_LLM_TIMEOUT_MS override the shared KAKI_LLM_* settings.
- * When KAKI_NOTETAKER_LLM_MODEL targets a non-DeepSeek model (such as qwen3.6:35b) and KAKI_LLM_FALLBACK_*
- * is configured, it automatically routes the notetaker to the fallback gateway unless KAKI_NOTETAKER_LLM_BASE_URL is set.
+ * The notetaker's client: KAKI_NOTETAKER_LLM_MODEL on the main provider, with its own timeout.
+ * It returns undefined when the main provider has no key, so a caller can run without notes.
  */
 export function notetakerLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
-  const notetakerModel = env.KAKI_NOTETAKER_LLM_MODEL || env.KAKI_LLM_MODEL;
-  const useFallbackGatewayForNotetaker =
-    !env.KAKI_NOTETAKER_LLM_BASE_URL &&
-    notetakerModel !== undefined &&
-    !/deepseek/i.test(notetakerModel) &&
-    /deepseek/i.test(env.KAKI_LLM_BASE_URL ?? '') &&
-    Boolean(env.KAKI_LLM_FALLBACK_BASE_URL && env.KAKI_LLM_FALLBACK_API_KEY);
-  // The switch belongs to a model, not a gateway: the notetaker's model may differ from the gateway's
-  // usual one, so only its own switch applies (unset: the model-name default in createOpenAiLlm).
-  const reasoningControl = reasoningControlFromEnv(
-    env.KAKI_NOTETAKER_LLM_REASONING_CONTROL,
-    'KAKI_NOTETAKER_LLM_REASONING_CONTROL',
+  rejectOldLlmEnv(env);
+  const slots = llmSlotsFromEnv(env);
+  if ((env[llmProviderKeyName(slots.main)] ?? '').trim() === '') return undefined;
+  const main = providerSettings(slots.main, env);
+  const timeoutMs = positiveIntegerFromEnv(
+    env.KAKI_NOTETAKER_LLM_TIMEOUT_MS ?? env.KAKI_LLM_TIMEOUT_MS,
+    'KAKI_NOTETAKER_LLM_TIMEOUT_MS',
   );
-  return llmFromEnv({
-    ...env,
-    KAKI_LLM_BASE_URL:
-      env.KAKI_NOTETAKER_LLM_BASE_URL ||
-      (useFallbackGatewayForNotetaker ? env.KAKI_LLM_FALLBACK_BASE_URL : env.KAKI_LLM_BASE_URL),
-    KAKI_LLM_API_KEY:
-      env.KAKI_NOTETAKER_LLM_API_KEY ||
-      (useFallbackGatewayForNotetaker ? env.KAKI_LLM_FALLBACK_API_KEY : env.KAKI_LLM_API_KEY),
-    KAKI_LLM_MODEL: notetakerModel,
-    KAKI_LLM_TIMEOUT_MS: env.KAKI_NOTETAKER_LLM_TIMEOUT_MS || env.KAKI_LLM_TIMEOUT_MS,
-    KAKI_LLM_REASONING_CONTROL: reasoningControl === undefined ? undefined : String(reasoningControl),
+  const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
+  const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
+  return createOpenAiLlm({
+    baseUrl: main.baseUrl,
+    apiKey: main.apiKey,
+    model: env.KAKI_NOTETAKER_LLM_MODEL?.trim() || DEFAULT_NOTETAKER_MODEL,
+    timeoutMs,
+    firstChunkMs,
+    idleMs,
+    reasoningControl: main.reasoningControl,
   });
 }

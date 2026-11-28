@@ -461,7 +461,7 @@ export async function seedMattermost(env: Env, seed: MattermostSeed): Promise<st
     ...seed.users,
     ...(seed.users.some((u) => u.username === 'demo')
       ? []
-      : [{ username: 'demo', email: 'demo@nanyangkopitiam.example', first_name: 'Demo', last_name: 'Visitor', admin: true }]),
+      : [{ username: 'demo', email: 'demo@nanyangkopitiam.example', first_name: 'Demo', last_name: 'visitor', admin: true }]),
   ];
 
   for (const user of allUsers) {

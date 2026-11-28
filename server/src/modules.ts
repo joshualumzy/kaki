@@ -44,7 +44,13 @@ export function createMeetingModules(
     modules: [
       ...host.modules,
       ...createWingmanModules(),
-      ...createActionModules({ ...deps, workspaceId: meeting.workspaceId }),
+      ...createActionModules({
+        ...deps,
+        workspaceId: meeting.workspaceId,
+        ...(meeting.timeZone === null || meeting.timeZone === undefined
+          ? {}
+          : { timeZone: meeting.timeZone }),
+      }),
     ],
     tools: () => toolSource.toolsFor(meeting.workspaceId),
     meetingElapsedSeconds: host.meetingElapsedSeconds,

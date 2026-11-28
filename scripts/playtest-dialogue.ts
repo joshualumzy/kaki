@@ -10,7 +10,7 @@
  */
 import '../server/src/env';
 import { loadScenario } from '../server/src/core/loadScenario';
-import { llmFromEnv } from '../server/src/services/llm';
+import { llmFromEnv, llmSlotsFromEnv, providerSettings } from '../server/src/services/llm';
 import { NpcConversation } from '../server/src/npc/conversation';
 import { liveNextItemLine } from '../server/src/host/opening';
 import type { AgendaItem, Scenario } from '@kaki/shared';
@@ -27,7 +27,7 @@ interface ItemResult {
 
 const llm = llmFromEnv();
 if (!llm) {
-  console.error('❌ Error: KAKI_LLM_BASE_URL, KAKI_LLM_API_KEY, or KAKI_LLM_MODEL is not configured in .env');
+  console.error('❌ Error: the main LLM provider is not configured in .env (set SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY)');
   process.exit(1);
 }
 
@@ -175,7 +175,7 @@ async function main() {
   console.log('===============================================================');
   console.log('🧪 KAKI LIVE PLAYTEST EVALUATOR');
   console.log(`   Visitor: ${human.name} (${human.role})`);
-  console.log(`   Model:   ${process.env.KAKI_LLM_MODEL}`);
+  console.log(`   Model:   ${providerSettings(llmSlotsFromEnv().main).model}`);
   console.log('===============================================================\n');
 
   let allPassed = true;

@@ -107,6 +107,8 @@ function deferred(): Deferred {
 interface FakeCalendar {
   url: string;
   puts: Array<{ url: string; body: string }>;
+  /** How many times the server read the calendar (GET or REPORT). */
+  reads: number;
   failWrites: boolean;
   /** When set, the next successful PUT waits: the test can edit or cancel while it is in flight. */
   holdNextPut?: Deferred;
@@ -118,9 +120,10 @@ function utcStamp(date: Date): string {
 }
 
 async function calendarServer(): Promise<FakeCalendar> {
-  const fake: FakeCalendar = { url: '', puts: [], failWrites: false };
+  const fake: FakeCalendar = { url: '', puts: [], reads: 0, failWrites: false };
   const server = createServer((req, res) => {
     void (async () => {
+    if (req.method === 'GET' || req.method === 'REPORT') fake.reads += 1;
     if (req.method === 'GET') {
       const earlier = utcStamp(new Date(Date.now() - 60_000));
       res.setHeader('content-type', 'text/calendar; charset=utf-8');
@@ -566,6 +569,32 @@ describe('workspace calendar and meeting events', () => {
     expect(calendar.puts.at(-1)?.url).toBe('/user/calendar/planning.ics');
     expect(calendar.puts.at(-1)?.body).toContain('UID:planning@example.test');
     expect(calendar.puts.at(-1)?.body).toContain('SEQUENCE:1');
+  });
+
+  it('refuses a non-member before reading the workspace calendar', async () => {
+    process.env.KAKI_SECRET_KEY = newKey();
+    const store = createMemoryAuthStore();
+    const { base, meetings } = await buildApp(store);
+    const ada = await signIn(store, 'Ada');
+    const ben = await signIn(store, 'Ben');
+    const workspaceId = await createTeam(base, ada.cookie);
+    const calendar = await calendarServer();
+    await connectCalendar(base, ada.cookie, workspaceId, calendar.url);
+    const readsBefore = calendar.reads;
+
+    const refused = await request(base, '/api/meetings', {
+      method: 'POST',
+      cookie: ben.cookie,
+      body: {
+        workspaceId,
+        title: 'Sneaky',
+        scheduledFor: '2999-11-13T10:00:00.000Z',
+        calendarEvent: { uid: 'planning@example.test' },
+      },
+    });
+    expect(refused.status).toBe(403);
+    expect(calendar.reads).toBe(readsBefore);
+    expect(await meetings.list(workspaceId)).toEqual([]);
   });
 
   it('refuses a picked event that is no longer in the workspace calendar', async () => {

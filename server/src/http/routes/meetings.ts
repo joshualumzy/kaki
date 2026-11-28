@@ -7,7 +7,7 @@ import { parseAgendaInput } from '../../meeting/agenda';
 import { MeetingBusyError, MeetingOpenError } from '../../meeting/registry';
 import { CalendarUnreachableError } from '../../meeting/calendarEvent';
 import type { AgendaItem, MeetingRow } from '../../meeting/types';
-import { fetchCalendarEvents, calendarFileIdForUid } from '../../action/calendar';
+import { fetchCalendarEvents, calendarFileIdForUid, validTimeZone } from '../../action/calendar';
 import { SAMPLE_WORKSPACE_ID } from '../../workspace/constants';
 import { SAMPLE_WORKSPACE } from '../../workspace/sample';
 
@@ -163,6 +163,22 @@ export async function handleCreateMeeting(call: RouteCall): Promise<void> {
     sendJson(response, 400, { error: paceField.error });
     return;
   }
+  // The owner browser's time zone is only a hint for a drawn calendar event; ignore any value
+  // Intl does not accept rather than refusing the meeting.
+  const timeZone = validTimeZone(
+    typeof parsed.value.timeZone === 'string' ? parsed.value.timeZone : undefined,
+  );
+  // Check membership before reading any workspace tool or calendar: a stranger must never make
+  // the server touch a workspace they do not belong to.
+  // The sample workspace is built in rather than a row, so it has no membership record; every
+  // signed-in person may still hold a real meeting there, and practice stays one click away.
+  if (workspaceId !== SAMPLE_WORKSPACE_ID) {
+    const membership = await store.getMembership({ workspaceId, userId: creatorId });
+    if (membership === undefined) {
+      sendJson(response, 403, { error: 'You are not a member of that workspace.' });
+      return;
+    }
+  }
   let selectedCalendarEvent: { uid: string; fileId: string } | undefined;
   const rawCalendarEvent = parsed.value.calendarEvent;
   if (rawCalendarEvent !== undefined && rawCalendarEvent !== null) {
@@ -211,15 +227,6 @@ export async function handleCreateMeeting(call: RouteCall): Promise<void> {
     }
     scheduledFor = new Date(rawScheduledFor).toISOString();
   }
-  // The sample workspace is built in rather than a row, so it has no membership record; every
-  // signed-in person may still hold a real meeting there, and practice stays one click away.
-  if (workspaceId !== SAMPLE_WORKSPACE_ID) {
-    const membership = await store.getMembership({ workspaceId, userId: creatorId });
-    if (membership === undefined) {
-      sendJson(response, 403, { error: 'You are not a member of that workspace.' });
-      return;
-    }
-  }
   const ownerProblem = await agendaOwnerProblem(store, workspaceId, agenda);
   if (ownerProblem !== undefined) {
     sendJson(response, 400, { error: ownerProblem });
@@ -233,6 +240,7 @@ export async function handleCreateMeeting(call: RouteCall): Promise<void> {
       title,
       agenda,
       ...(scheduledFor === undefined ? {} : { scheduledFor }),
+      ...(timeZone === undefined ? {} : { timeZone }),
       ...(paceField.pace === undefined ? {} : { pace: paceField.pace }),
       ...(selectedCalendarEvent === undefined ? {} : { calendarEvent: selectedCalendarEvent }),
     });
@@ -286,7 +294,8 @@ export async function handleMeetingInfo(call: RouteCall): Promise<void> {
     workspaceName,
     scheduledFor: row.scheduledFor,
     status: row.status,
-    ownerName: owner === undefined ? null : (owner.name ?? owner.email),
+    // The public join page never shows the owner's email: an unnamed owner gets a neutral label.
+    ownerName: owner === undefined ? null : (owner.name?.trim() || 'the meeting owner'),
     historyWorkspaceId,
   });
 }
@@ -342,7 +351,8 @@ export async function handleMeetingJoin(call: RouteCall): Promise<void> {
   }
 
   const cookie = await auth.createGuestSession(id, name);
-  limiter?.recordFailure(key);
+  // A successful join is not a wrong attempt: forget any earlier refused ones from this address.
+  limiter?.clear(key);
   response.setHeader('set-cookie', cookie);
   sendJson(response, 200, { ok: true, name });
 }
@@ -376,6 +386,8 @@ export async function handleMeetingByCode(call: RouteCall): Promise<void> {
     });
     return;
   }
+  // The code was right: forget earlier wrong ones from this address.
+  limiter?.clear(key);
   sendJson(response, 200, { id });
 }
 

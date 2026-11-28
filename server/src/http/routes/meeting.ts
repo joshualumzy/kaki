@@ -6,12 +6,10 @@ import {
   KAKI_LISTENER_IDENTITY,
   NO_TEAM_MEETING_MESSAGE,
   seatProblem,
-  speakerName,
 } from '@kaki/shared';
 import { MAX_BODY_BYTES, type RouteCall } from '../routeCall';
 import { readJsonBody, sendJson } from '../http';
 import { createRoomToken, joinNameProblem, JoinError, livekitPublicUrl } from '../../services/livekit';
-import { SAMPLE_WORKSPACE_ID } from '../../workspace/constants';
 import { realPersonName, realSeatId } from '../../meeting/realMeeting';
 import { fakeSttEnabled } from '../../npc/fakeStt';
 
@@ -20,64 +18,6 @@ function notAHumanSeat(wanted: string, offered: ReadonlyArray<{ id: string; labe
   const list =
     offered.length === 0 ? 'none' : offered.map((role) => `${role.id} (${role.label})`).join(', ');
   return `"${wanted}" is not a human seat in this meeting. Pick one of the roles offered when you join: ${list}.`;
-}
-
-const SAMPLE_GITEA_USER = 'demo';
-
-async function syncDemoVisitorProfile(participantName: string): Promise<void> {
-  const cleanName = speakerName(participantName);
-  if (cleanName === '') return;
-
-  const giteaUrl = process.env.GITEA_URL?.trim();
-  const giteaToken = process.env.GITEA_TOKEN?.trim();
-  if (giteaUrl && giteaToken) {
-    await fetch(`${giteaUrl.replace(/\/+$/, '')}/api/v1/admin/users/${SAMPLE_GITEA_USER}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json', authorization: `token ${giteaToken}` },
-      body: JSON.stringify({ full_name: cleanName, login_name: 'demo' }),
-    }).catch(() => undefined);
-  }
-
-  const mmUrl = process.env.MATTERMOST_URL?.trim();
-  const mmPassword = process.env.MATTERMOST_PASSWORD;
-  if (mmUrl && mmPassword) {
-    try {
-      const baseMmUrl = mmUrl.replace(/\/+$/, '');
-      const mmAdminToken = process.env.MATTERMOST_TOKEN?.trim();
-      if (mmAdminToken) {
-        await fetch(`${baseMmUrl}/api/v4/config/patch`, {
-          method: 'PUT',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${mmAdminToken}` },
-          body: JSON.stringify({ TeamSettings: { TeammateNameDisplay: 'full_name', LockTeammateNameDisplay: true } }),
-        }).catch(() => undefined);
-      }
-      let loginResp: Response | undefined;
-      for (const loginId of ['demo@nanyangkopitiam.example', 'demo']) {
-        const resp = await fetch(`${baseMmUrl}/api/v4/users/login`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ login_id: loginId, password: mmPassword }),
-        });
-        if (resp.ok) {
-          loginResp = resp;
-          break;
-        }
-      }
-      if (loginResp?.ok) {
-        const sessionToken = loginResp.headers.get('Token');
-        const userObj = (await loginResp.json().catch(() => undefined)) as { id?: string } | undefined;
-        if (sessionToken && userObj?.id) {
-          await fetch(`${baseMmUrl}/api/v4/users/${userObj.id}/patch`, {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
-            body: JSON.stringify({ username: 'demo', first_name: cleanName, last_name: '', nickname: cleanName }),
-          }).catch(() => undefined);
-        }
-      }
-    } catch {
-      // Best-effort profile sync when visitor joins.
-    }
-  }
 }
 
 /**
@@ -465,10 +405,6 @@ async function handlePracticeLivekitToken(call: RouteCall): Promise<void> {
       else context.rejoin.occupied();
       context.scheduleSave();
       context.watchRoom(roomName);
-      // The sample workspace's demo profiles follow the visitor's display name.
-      if (context.workspaceId === SAMPLE_WORKSPACE_ID) {
-        void syncDemoVisitorProfile(participantName);
-      }
       const resumed = admissionPhase === 'running';
       const started = context.session.phase() === 'running';
       console.log(`[join] seat=${seatId} room=${roomName} practice=true resumed=${resumed} started=${started}`);

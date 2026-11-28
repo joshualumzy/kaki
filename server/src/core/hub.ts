@@ -597,7 +597,9 @@ export function createHub(
       forgetSocket(socket);
     });
     socket.on('message', (data) => {
-      void handleClientMessage(socket, audience, data);
+      void handleClientMessage(socket, audience, data).catch((error: unknown) => {
+        console.error(`kaki hub: handling a message from ${audienceLabel(audience)} failed`, error);
+      });
     });
   });
 

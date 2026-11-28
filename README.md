@@ -282,7 +282,7 @@ Kaki Action drafts the artifact for an accepted task and checks the draft agains
 
 At the end of the meeting Kaki builds Markdown minutes from the record, tasks and transcript, including any off-the-record span, and assigns the card to a person in the room. Wiki.js is written only after that person approves, and the wiki page is the one record of the meeting. Kaki also keeps its own copy of the minutes and to-dos with the meeting row for the workspace history.
 
-The knowledge indexer reads Wiki.js, Gitea, Mattermost, Mailpit and Postgres, splits the records into chunks and stores 1024-dimension `bge-m3` embeddings.
+The knowledge indexer reads Wiki.js, Gitea, Mattermost, Mailpit and Postgres, splits the records into chunks and stores 1024-dimension `qwen3-embedding` embeddings.
 
 Code: `server/src/meeting/tasks.ts`, `server/src/action/runner.ts`, `server/src/action/draft.ts`, `server/src/action/draftGrounding.ts`, `server/src/action/footer.ts`, `server/src/action/gitea.ts`, `server/src/action/mattermost.ts`, `server/src/action/email.ts`, `server/src/action/wiki.ts`, `server/src/action/calendar.ts`, `server/src/http/routes/workspaces.ts`, `server/src/wingman/knowledge/indexer.ts`, `server/src/wingman/knowledge/cli.ts`
 
@@ -305,7 +305,7 @@ cp .env.example .env    # then fill the five required keys
 npm start
 ```
 
-The required keys are an OpenAI-compatible LLM gateway (`KAKI_LLM_BASE_URL`, `KAKI_LLM_API_KEY`, `KAKI_LLM_MODEL`) and Azure Speech (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`).
+The required keys are the two LLM provider secrets (`SOCLAAS_LLM_API_KEY`, `FEIFEI_DEEPSEEK_API_KEY`) and Azure Speech (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`). `KAKI_LLM_MAIN` and `KAKI_LLM_BACKUP` choose which provider fills each slot; each provider's base URL, model and reasoning switch have defaults in code and can be overridden in `.env`.
 
 `npm start` installs dependencies if they are missing, starts the seven Docker containers, seeds the Nanyang Kopi & Toast (`kopitiam`) scenario into Postgres, Wiki.js, Gitea, Mattermost, Mailpit and Radicale, indexes the knowledge chunks into pgvector, and starts the Kaki server (port 3001), the web app (port 5173) and the AI runner. It finishes with a preflight check. If Docker is not running, `.env` is missing or a required key is empty, it stops and prints the exact fix. The seed generates the Gitea and Mattermost tokens in `docker/.env`, and `npm start` passes them and `POSTGRES_URL` to Kaki.
 
@@ -343,7 +343,7 @@ All backing services run from [`docker/docker-compose.yml`](docker/docker-compos
 | Wiki.js | Publishes wiki pages and approved minutes | `http://127.0.0.1:8081` | `demo` / `demo` | `server/src/action/wiki.ts` |
 | Mailpit | Receives drafted email over SMTP and shows a web inbox | `http://127.0.0.1:8084` | None | `server/src/action/email.ts` |
 | Radicale | Books calendar events over CalDAV, the calendar protocol on HTTP | `http://127.0.0.1:5232` | `demo` / `demo` | `server/src/action/calendar.ts` |
-| PostgreSQL + pgvector | Company records and 1024-dimension `bge-m3` embeddings | `127.0.0.1:5433` | `kaki` / `kaki_dev_password` | `server/src/wingman/knowledge/` |
+| PostgreSQL + pgvector | Company records and 1024-dimension `qwen3-embedding` embeddings | `127.0.0.1:5433` | `kaki` / `kaki_dev_password` | `server/src/wingman/knowledge/` |
 | LiveKit + Azure Speech | WebRTC audio room, VAD, STT and multi-voice TTS | `ws://127.0.0.1:7880` | `devkey` / `secret` | `server/src/npc/` |
 
 When a person joins, Kaki updates the `demo` profile's display name in Gitea and Mattermost to match, or posts from the person's own account when one exists. Work completed by an AI colleague is posted from that colleague's account.
@@ -459,7 +459,7 @@ We wrote Kaki with AI coding assistants (Claude Code and others) and reviewed an
 | External service or data | Used for |
 | --- | --- |
 | OpenAI-compatible LLM gateway | Notetaker, verifier, action drafts, the Director and the company-search answer |
-| `bge-m3` embeddings through the same gateway | 1024-dimension vectors for company records |
+| `qwen3-embedding` embeddings through the same gateway | 1024-dimension vectors for company records |
 | ElevenLabs | Narrator and character voices in the demo trailer (`trailer/`) |
 | Azure Speech | Speech recognition for meetings and multi-voice speech for the AI colleagues |
 | LiveKit | WebRTC audio room for the meeting and the NPC runner |

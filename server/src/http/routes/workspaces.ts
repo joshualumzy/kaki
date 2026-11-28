@@ -1037,13 +1037,29 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
 
   if (method === 'GET') {
     if (workspaceId === SAMPLE_WORKSPACE_ID) {
+      // The sample has no stored tool rows: its tools are the demo's own environment-configured
+      // services. Report each as connected when that demo tool is configured, without any secret.
+      const builtIn = await context.toolSource?.toolsFor(SAMPLE_WORKSPACE_ID);
+      const connected: Record<WorkspaceToolKind, boolean> = {
+        mattermost: builtIn?.mattermost !== undefined,
+        gitea: builtIn?.gitea !== undefined,
+        wiki: builtIn?.wiki !== undefined,
+        email: builtIn?.email !== undefined,
+        calendar: builtIn?.calendar !== undefined,
+      };
       sendJson(response, 200, {
         id: SAMPLE_WORKSPACE.id,
         name: SAMPLE_WORKSPACE.name,
         kind: SAMPLE_WORKSPACE.kind,
         readOnly: true,
         people: [],
-        tools: [],
+        tools: WORKSPACE_TOOL_KINDS.map((kind) => ({
+          kind,
+          connected: connected[kind],
+          hasSecret: false,
+          settings: {},
+          lastOkAt: null,
+        })),
         meetings: [],
         counts: { meetings: 0, todos: 0, records: 0 },
       });
