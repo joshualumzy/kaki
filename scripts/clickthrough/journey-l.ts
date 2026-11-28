@@ -47,8 +47,10 @@ async function roomAnswer(
     if (/Reconnecting to your meeting|Could not get back into the meeting|Rejoin needed/.test(body)) return 'rejoin';
     // Both modes have Leave: speaking is the only input, so there is no text box to look for.
     void kind;
+    // The room is back only once its controls show and no "Reconnecting…" banner is left on screen:
+    // Leave stays visible during a reconnect, so it alone proves nothing.
     const controls = page.getByRole('button', { name: 'Leave', exact: true });
-    if (await controls.isVisible().catch(() => false)) return 'room';
+    if (!/Reconnecting…/.test(body) && (await controls.isVisible().catch(() => false))) return 'room';
     await page.waitForTimeout(1_000);
   }
   return 'other';
@@ -80,10 +82,12 @@ async function networkDrop(
   else run.finding('CONFUSING', where, `nothing on screen explained the dropped network: ${during.join(' | ')}`, duringShot);
 
   await context.setOffline(false);
+  const backAt = Date.now();
   const answer = await roomAnswer(page, kind);
+  const tookS = Math.round((Date.now() - backAt) / 1000);
   const after = await text(page);
   const afterShot = await run.shot(page, `${where}-after-online`);
-  run.note(`${where} after ${OFFLINE_MS / 1000} s offline: ${answer}; screen said "${after.slice(0, 260)}" (${afterShot}).`);
+  run.note(`${where} after ${OFFLINE_MS / 1000} s offline: ${answer} ${tookS} s after the network returned; screen said "${after.slice(0, 260)}" (${afterShot}).`);
   if (answer === 'room') run.pass(`${where}: the room came back by itself after the network returned (${afterShot}).`);
   else if (answer === 'rejoin') {
     run.finding('DEAD-END', where, `the room did not come back by itself; the person is left on a rejoin screen: "${after.slice(0, 220)}"`, afterShot);
