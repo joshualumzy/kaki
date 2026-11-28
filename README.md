@@ -301,13 +301,20 @@ Code: `server/src/auth/module.ts`, `server/src/auth/google.ts`, `server/src/auth
 One command sets up the back end, the database and the other services. It needs Node 22 or later and Docker Desktop.
 
 ```bash
+# Owner whose keys are kept in Infisical (once, if not already logged in):
+infisical login --domain https://app.infisical.com
+npm start
+
+# Everyone else:
 cp .env.example .env    # then fill the five required keys
 npm start
 ```
 
+`npm start` runs through `scripts/with-secrets.sh`: it uses a root `.env` when there is one, otherwise it loads the keys from Infisical when the CLI is installed and logged in, and otherwise it stops with the exact fix.
+
 The required keys are the two LLM provider secrets (`SOCLAAS_LLM_API_KEY`, `FEIFEI_DEEPSEEK_API_KEY`) and Azure Speech (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`). `KAKI_LLM_MAIN` and `KAKI_LLM_BACKUP` choose which provider fills each slot. Each provider has a fast model (`SOCLAAS_LLM_MODEL`, default `qwen3.6:35b`; `DEEPSEEK_LLM_MODEL`, default `deepseek-flash`) for the AI attendees, host cues, action fit check and wingman, and a smart model (`SOCLAAS_LLM_SMART_MODEL`, default `x-test-2`; `DEEPSEEK_LLM_SMART_MODEL`, default `deepseek-flash`) for the notetaker and task-card drafting. The base URLs, models and reasoning switches have defaults in code and can be overridden in `.env`; `KAKI_LLM_SMART_TIMEOUT_MS` sets the smart client's whole-request timeout.
 
-`npm start` installs dependencies if they are missing, starts the seven Docker containers, seeds the Nanyang Kopi & Toast (`kopitiam`) scenario into Postgres, Wiki.js, Gitea, Mattermost, Mailpit and Radicale, indexes the knowledge chunks into pgvector, and starts the Kaki server (port 3001), the web app (port 5173) and the AI runner. It finishes with a preflight check. If Docker is not running, `.env` is missing or a required key is empty, it stops and prints the exact fix. The seed generates the Gitea and Mattermost tokens in `docker/.env`, and `npm start` passes them and `POSTGRES_URL` to Kaki.
+`npm start` installs dependencies if they are missing, starts the seven Docker containers, seeds the Nanyang Kopi & Toast (`kopitiam`) scenario into Postgres, Wiki.js, Gitea, Mattermost, Mailpit and Radicale, indexes the knowledge chunks into pgvector, and starts the Kaki server (port 3001), the web app (port 5173) and the AI runner. It finishes with a preflight check. If Docker is not running, or a required key is missing from both `.env` and the environment, it stops and prints the exact fix. The seed generates the Gitea and Mattermost tokens in `docker/.env`, and `npm start` passes them and `POSTGRES_URL` to Kaki.
 
 Open `http://localhost:5173` in Chrome; the practice meeting is at `/practice`. To use the signed-in pages locally, also set `KAKI_AUTH=1`, the Google keys and the other sign-in keys listed in the [Practice meeting guide](docs/practice-meeting.md#sign-in-mode).
 

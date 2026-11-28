@@ -10,15 +10,15 @@
     "web"
   ],
   "scripts": {
-    "start": "bash scripts/live-up.sh",
+    "start": "bash scripts/with-secrets.sh bash scripts/live-up.sh",
     "stop": "bash scripts/live-down.sh",
-    "live:up": "bash scripts/live-up.sh",
+    "live:up": "bash scripts/with-secrets.sh bash scripts/live-up.sh",
     "live:down": "bash scripts/live-down.sh",
     "cloud:up": "bash scripts/cloud.sh up",
     "cloud:down": "bash scripts/cloud.sh down",
     "cloud:status": "bash scripts/cloud.sh status",
-    "dev": "node scripts/dev.mjs",
-    "npc": "npm run npc -w @kaki/server",
+    "dev": "bash scripts/with-secrets.sh node scripts/dev.mjs",
+    "npc": "bash scripts/with-secrets.sh npm run npc -w @kaki/server",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
@@ -33,7 +33,7 @@
     "seed": "tsx docker/seed/index.ts",
     "seed:verify": "tsx docker/verify.ts",
     "index:knowledge": "tsx server/src/wingman/knowledge/cli.ts",
-    "meeting:reset": "bash scripts/meeting-reset.sh",
+    "meeting:reset": "bash scripts/with-secrets.sh bash scripts/meeting-reset.sh",
     "knowledge:check": "tsx server/src/wingman/knowledge/check.ts"
   },
   "dependencies": {

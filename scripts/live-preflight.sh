@@ -8,15 +8,15 @@ fail=0
 ok()  { echo "PASS  $1"; }
 bad() { echo "FAIL  $1"; fail=1; }
 
-# 1. Keys: only whether a name is set, never the value. A key set in the shell wins over .env; the
-#    Gitea and Mattermost tokens are also read from docker/.env, where `npm run seed` generates them.
+# 1. Keys: only whether a name is set, never the value. A key set in the shell wins over .env (which
+#    may be absent); the Gitea and Mattermost tokens are also read from docker/.env, where `npm run seed` generates them.
 for key in SOCLAAS_LLM_API_KEY FEIFEI_DEEPSEEK_API_KEY AZURE_SPEECH_KEY AZURE_SPEECH_REGION \
            GITEA_TOKEN MATTERMOST_TOKEN; do
   case "$key" in
     GITEA_TOKEN|MATTERMOST_TOKEN) files=".env docker/.env" ;;
     *) files=".env" ;;
   esac
-  if key_is_set "$key" $files; then ok "$key is set"; else bad "$key is missing or empty (set it in .env)"; fi
+  if key_is_set "$key" $files; then ok "$key is set"; else bad "$key is missing or empty (set it in .env or the environment)"; fi
 done
 
 # 2. Services answer.

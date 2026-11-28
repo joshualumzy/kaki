@@ -18,16 +18,11 @@ if [ -z "$(required_keys "$example")" ]; then
   echo "FAIL  $example has no '# required:' line. Add one naming the keys a fresh clone must fill in."
   exit 1
 fi
-if [ ! -f .env ]; then
-  echo "FAIL  .env is missing. Create it with:  cp $example .env"
-  echo "      Fill in the required keys, then run  npm start  again."
-  exit 1
-fi
 missing=$(missing_required_keys .env "$example")
 if [ -n "$missing" ]; then
-  echo "FAIL  .env is missing or empty for these required keys:"
+  echo "FAIL  These required keys are missing or empty (in .env and the environment):"
   printf '      - %s\n' $missing
-  echo "      Fill them in .env (see $example), then run  npm start  again."
+  echo "      Fill them in .env (see $example) or export them, then run  npm start  again."
   exit 1
 fi
 if ! command -v docker >/dev/null 2>&1; then

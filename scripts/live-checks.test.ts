@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -101,6 +101,102 @@ describe('missing required keys', () => {
     expect(listed(run('missing_required_keys "$@"', [missing, tempEnv('# required: TEST_ONE TEST_TWO\n')]))).toEqual([
       'TEST_ONE', 'TEST_TWO',
     ]);
+  });
+
+  it('passes the live-up check with keys only in the environment and no .env', () => {
+    const example = join(repo, '.env.example');
+    const missing = join(tempDir(), '.env');
+    const keys = listed(run('required_keys "$@"', [example]));
+    const env = Object.fromEntries(keys.map((key) => [key, 'from-environment']));
+    expect(run('missing_required_keys "$@"', [missing, example], env)).toBe('');
+  });
+});
+
+describe('with-secrets', () => {
+  const sharedProject = '4bacf0cc-b676-4800-9d72-69562a6cb3e9';
+  const kakiProject = '96787326-2961-4fad-8e5e-fc3041ec8dc4';
+
+  function secretsProject(options: { dotEnv?: boolean; infisical?: boolean } = {}): {
+    dir: string;
+    argsFile: string;
+    run: (args: string[], env?: NodeJS.ProcessEnv) => string;
+  } {
+    const dir = tempDir();
+    mkdirSync(join(dir, 'scripts'));
+    copyFileSync(join(repo, 'scripts/with-secrets.sh'), join(dir, 'scripts/with-secrets.sh'));
+    if (options.dotEnv) writeFileSync(join(dir, '.env'), 'TEST_ONE=from-file\n');
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    // The script needs dirname; a bin with nothing else proves when no Infisical CLI is found.
+    symlinkSync('/usr/bin/dirname', join(bin, 'dirname'));
+    const argsFile = join(dir, 'infisical-args');
+    if (options.infisical) {
+      // Stands in for the real CLI: records each invocation, then runs the command after `--`.
+      writeFileSync(
+        join(bin, 'infisical'),
+        [
+          '#!/bin/bash',
+          'printf "%s\\n" "$*" >> "$INFISICAL_ARGS_FILE"',
+          'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+          '[ "$#" -gt 0 ] && shift',
+          'exec "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+    }
+    return {
+      dir,
+      argsFile,
+      run: (args, env = {}) =>
+        execFileSync('/bin/bash', ['scripts/with-secrets.sh', ...args], {
+          cwd: dir,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            PATH: options.infisical ? `${bin}:/usr/bin:/bin` : bin,
+            INFISICAL_ARGS_FILE: argsFile,
+            KAKI_SECRETS_LOADED: '',
+            ...env,
+          },
+        }),
+    };
+  }
+
+  it('runs the command unchanged when the root .env exists', () => {
+    const project = secretsProject({ dotEnv: true, infisical: true });
+    expect(project.run(['/bin/echo', 'from-env'])).toBe('from-env\n');
+    expect(existsSync(project.argsFile)).toBe(false);
+  });
+
+  it('loads both Infisical projects when there is no .env', () => {
+    const project = secretsProject({ infisical: true });
+    expect(project.run(['/bin/echo', 'from-infisical'])).toBe('from-infisical\n');
+    const calls = readFileSync(project.argsFile, 'utf8').split('\n').filter(Boolean);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain(`run --projectId ${sharedProject} --env dev`);
+    expect(calls[0]).toContain(`infisical run --projectId ${kakiProject} --env dev`);
+    expect(calls[1]).toContain(`run --projectId ${kakiProject} --env dev`);
+  });
+
+  it('fails with the setup instructions when there is no .env and no Infisical CLI', () => {
+    const project = secretsProject();
+    let error: { status?: number; stderr?: unknown } | undefined;
+    try {
+      project.run(['/bin/echo', 'never']);
+    } catch (thrown) {
+      error = thrown as { status?: number; stderr?: unknown };
+    }
+    expect(error?.status).toBe(1);
+    expect(String(error?.stderr)).toContain('cp .env.example .env');
+    expect(String(error?.stderr)).toContain('Infisical');
+  });
+
+  it('does not nest Infisical when the marker is already set', () => {
+    const project = secretsProject({ infisical: true });
+    expect(project.run(['/bin/echo', 'already-loaded'], { KAKI_SECRETS_LOADED: '1' })).toBe('already-loaded\n');
+    expect(existsSync(project.argsFile)).toBe(false);
   });
 });
 
