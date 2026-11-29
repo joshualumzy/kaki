@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { TASK_STATUSES, canTransition, isSuggestInput, isTask, type TaskStatus } from '../src/task';
+import {
+  ACTION_KINDS,
+  ACTION_KIND_LABELS,
+  TASK_STATUSES,
+  canTransition,
+  isActionFit,
+  isActionKind,
+  isMcpTarget,
+  isSuggestInput,
+  isTask,
+  type TaskStatus,
+} from '../src/task';
 import { testScenario } from './fixtures';
 
 const LEGAL_MOVES: ReadonlyArray<[TaskStatus, TaskStatus]> = [
@@ -167,6 +178,95 @@ describe('task purpose', () => {
     expect(
       isSuggestInput(
         { title: 'Publish meeting minutes', context: 'The minutes.', suggestedAssignee: 'chef', purpose: 'meeting_minutes' },
+        testScenario,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('mcp_tool protocol extensions', () => {
+  const base = {
+    id: 'task-1',
+    title: 'Create Linear issue for POS latency',
+    context: 'Checkout takes 4 seconds.',
+    suggestedAssignee: 'chef' as const,
+    status: 'CLAIMED' as const,
+    updatedAt: '2026-11-08T00:00:00.000Z',
+  };
+
+  it('registers mcp_tool in ACTION_KINDS and ACTION_KIND_LABELS', () => {
+    expect(ACTION_KINDS).toContain('mcp_tool');
+    expect(isActionKind('mcp_tool')).toBe(true);
+    expect(ACTION_KIND_LABELS.mcp_tool).toBe('MCP');
+  });
+
+  it('validates ActionFit optional MCP target fields only when status is ready and kind is mcp_tool', () => {
+    expect(
+      isActionFit({
+        status: 'ready',
+        kind: 'mcp_tool',
+        reason: 'Fits the Linear issue tool.',
+        mcpServer: 'linear',
+        mcpTool: 'create_issue',
+        mcpLabel: 'Linear · create_issue',
+      }),
+    ).toBe(true);
+    expect(
+      isActionFit({
+        status: 'ready',
+        kind: 'mcp_tool',
+        reason: 'Fits an MCP tool.',
+      }),
+    ).toBe(true);
+
+    for (const invalid of [
+      { status: 'ready', kind: 'mcp_tool', reason: 'r', mcpServer: '   ' },
+      { status: 'ready', kind: 'mcp_tool', reason: 'r', mcpTool: '' },
+      { status: 'ready', kind: 'mcp_tool', reason: 'r', mcpLabel: '   ' },
+      { status: 'none', reason: 'no tool', mcpServer: 'linear' },
+      { status: 'error', reason: 'failed', mcpTool: 'create_issue' },
+      { status: 'ready', kind: 'gitea_issue', reason: 'r', mcpServer: 'linear' },
+    ]) {
+      expect(isActionFit(invalid), JSON.stringify(invalid)).toBe(false);
+    }
+  });
+
+  it('validates mcpTarget on Task and rejects it on public SuggestInput', () => {
+    expect(isMcpTarget({ server: 'linear', tool: 'create_issue', label: 'Linear · create_issue' })).toBe(true);
+    expect(isMcpTarget({ server: 'linear', tool: 'create_issue' })).toBe(true);
+    expect(isMcpTarget({ server: ' ', tool: 'create_issue' })).toBe(false);
+    expect(isMcpTarget({ server: 'linear', tool: '' })).toBe(false);
+    expect(isMcpTarget({ server: 'linear', tool: 'create_issue', label: '  ' })).toBe(false);
+
+    expect(
+      isTask(
+        {
+          ...base,
+          actionKind: 'mcp_tool',
+          mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear' },
+        },
+        testScenario,
+      ),
+    ).toBe(true);
+    expect(
+      isTask(
+        {
+          ...base,
+          actionKind: 'mcp_tool',
+          mcpTarget: { server: '', tool: 'create_issue' },
+        },
+        testScenario,
+      ),
+    ).toBe(false);
+    expect(
+      isSuggestInput(
+        {
+          title: 'Create Linear issue',
+          context: 'c',
+          suggestedAssignee: 'chef',
+          actionKind: 'mcp_tool',
+          mcpTarget: { server: 'linear', tool: 'create_issue' },
+        },
         testScenario,
       ),
     ).toBe(false);

@@ -36,6 +36,7 @@ const TOOL_MEANING: Record<ActionKind, string> = {
   wiki_page: 'a page or document update for the team wiki',
   email: 'an email to a person (the draft form asks for an address if it is not known)',
   calendar_event: 'setting up a meeting on the team calendar',
+  mcp_tool: 'an action run through a connected MCP tool',
 };
 
 /**

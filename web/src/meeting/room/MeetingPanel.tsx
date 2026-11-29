@@ -717,6 +717,8 @@ function actionKindBadge(task: Task): string | undefined {
       return 'Mailpit';
     case 'calendar_event':
       return 'Calendar';
+    case 'mcp_tool':
+      return task.mcpTarget?.label ?? task.fit?.mcpLabel ?? 'MCP';
     default:
       return undefined;
   }

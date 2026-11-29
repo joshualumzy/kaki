@@ -3,6 +3,7 @@ import {
   canTransition,
   isActionDraft,
   isAssignmentEvidence,
+  isMcpTarget,
   isRoleIn,
   isSuggestInput,
   isTask,
@@ -12,6 +13,7 @@ import {
   type AssignmentEvidence,
   type KakiCommand,
   type KakiEvent,
+  type McpTarget,
   type Role,
   type Scenario,
   type SuggestInput,
@@ -22,7 +24,9 @@ import {
 import type { ClientAudience } from '../core/audience';
 import { CommandError, type Hub } from '../core/hub';
 
-type TaskPatch = Partial<Pick<Task, 'assignee' | 'declinedBy' | 'mode' | 'draft' | 'artifactUrl' | 'error'>>;
+type TaskPatch = Partial<
+  Pick<Task, 'assignee' | 'declinedBy' | 'mode' | 'draft' | 'artifactUrl' | 'error' | 'mcpTarget'>
+>;
 
 /** Shown on a task that was mid-action when the server stopped; its owner can Retry. */
 export const INTERRUPTED_TASK_ERROR =
@@ -100,6 +104,9 @@ function assertPatch(patch: TaskPatch, scenario: Scenario): void {
   if (patch.mode !== undefined && patch.mode !== 'ACTION_AGENT' && patch.mode !== 'MANUAL') {
     throw new CommandError('Unknown task mode');
   }
+  if (patch.mcpTarget !== undefined && !isMcpTarget(patch.mcpTarget)) {
+    throw new CommandError('Invalid MCP target');
+  }
   if (patch.draft !== undefined && !isActionDraft(patch.draft)) {
     throw new CommandError('Draft must have a target, subject and body');
   }
@@ -172,12 +179,19 @@ export function createTaskStore({
 
     const { error, ...rest } = patch;
     const draft: ActionDraft | undefined = patch.draft === undefined ? current.draft : { ...patch.draft };
+    const mcpTarget: McpTarget | undefined =
+      patch.mcpTarget !== undefined
+        ? { ...patch.mcpTarget }
+        : current.mcpTarget !== undefined
+          ? { ...current.mcpTarget }
+          : undefined;
     const next: Task = {
       ...current,
       ...rest,
       ...(current.assignmentEvidence === undefined
         ? {}
         : { assignmentEvidence: copyAssignmentEvidence(current.assignmentEvidence) }),
+      ...(mcpTarget === undefined ? {} : { mcpTarget }),
       draft,
       status: to,
       updatedAt: new Date().toISOString(),
@@ -265,6 +279,7 @@ export function createTaskStore({
       updatedAt: new Date().toISOString(),
     };
     delete revised.fit;
+    delete revised.mcpTarget;
     tasks.set(id, revised);
     publishTask(revised);
     notifyChange(revised, current.status);
@@ -290,13 +305,15 @@ export function createTaskStore({
     if (current.status !== 'SUGGESTED' && current.status !== 'DISPATCHED') return false;
     const next: Task = {
       ...current,
-      fit,
+      fit: { ...fit },
       updatedAt: new Date().toISOString(),
     };
     if (fit.kind === undefined) {
       delete next.actionKind;
+      delete next.mcpTarget;
     } else {
       next.actionKind = fit.kind;
+      if (fit.kind !== 'mcp_tool') delete next.mcpTarget;
     }
     tasks.set(id, next);
     publishTask(next);
@@ -384,7 +401,23 @@ export function createTaskStore({
             throw new CommandError('This task has no action to run; do it manually');
           }
         }
-        transition(command.taskId, 'CLAIMED', { mode: command.mode });
+        const mcpTarget: McpTarget | undefined =
+          command.mode === 'ACTION_AGENT' &&
+          task.actionKind === 'mcp_tool' &&
+          task.mcpTarget === undefined &&
+          task.fit?.status === 'ready' &&
+          task.fit.mcpServer !== undefined &&
+          task.fit.mcpTool !== undefined
+            ? {
+                server: task.fit.mcpServer,
+                tool: task.fit.mcpTool,
+                ...(task.fit.mcpLabel === undefined ? {} : { label: task.fit.mcpLabel }),
+              }
+            : undefined;
+        transition(command.taskId, 'CLAIMED', {
+          mode: command.mode,
+          ...(mcpTarget === undefined ? {} : { mcpTarget }),
+        });
         return;
       }
       case 'APPROVE_ACTION': {
@@ -443,6 +476,7 @@ export function createTaskStore({
       return [...tasks.values()].map((task) => ({
         ...task,
         ...(task.declinedBy === undefined ? {} : { declinedBy: [...task.declinedBy] }),
+        ...(task.mcpTarget === undefined ? {} : { mcpTarget: { ...task.mcpTarget } }),
         ...(task.draft === undefined ? {} : { draft: { ...task.draft } }),
         ...(task.fit === undefined ? {} : { fit: { ...task.fit } }),
         ...(task.assignmentEvidence === undefined

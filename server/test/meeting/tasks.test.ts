@@ -412,4 +412,34 @@ describe('guest task actions', () => {
       ),
     ).not.toThrow();
   });
+
+  it('remembers the chosen MCP (server, tool) on mcpTarget once CLAIMED', () => {
+    const task = app.tasks.suggest({
+      title: 'Log ticket in Linear',
+      context: 'Checkout latency spike.',
+      suggestedAssignee: 'chef',
+    });
+    app.tasks.setActionFit(task.id, {
+      status: 'ready',
+      kind: 'mcp_tool',
+      reason: 'Fits the Linear issue tool.',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      mcpLabel: 'Linear · create_issue',
+    });
+    app.tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    app.tasks.handleCommand(
+      { type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' },
+      roleAudience('chef'),
+    );
+
+    const claimed = app.tasks.get(task.id);
+    expect(claimed?.status).toBe('CLAIMED');
+    expect(claimed?.actionKind).toBe('mcp_tool');
+    expect(claimed?.mcpTarget).toEqual({
+      server: 'linear',
+      tool: 'create_issue',
+      label: 'Linear · create_issue',
+    });
+  });
 });

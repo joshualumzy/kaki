@@ -82,6 +82,7 @@ const SEND_PHRASE: Record<ActionKind, string> = {
   email: 'send the email',
   wiki_page: 'post to the wiki',
   calendar_event: 'add the calendar event',
+  mcp_tool: 'run the MCP tool',
 };
 
 /** A failed send shows a plain sentence on the card: an authored ActionError says its own sentence (`plain` when the log needs more detail than the card), anything else is generic. */

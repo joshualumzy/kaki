@@ -34,6 +34,8 @@ function completedPlatformSummary(task: Task): string {
       return `✓ Email sent to ${task.draft?.target || 'recipient'} — open Mailpit to view the live email.`;
     case 'calendar_event':
       return '✓ Meeting scheduled on Team Calendar — open Calendar to view the live invite.';
+    case 'mcp_tool':
+      return `✓ Completed in ${task.mcpTarget?.label ?? task.fit?.mcpLabel ?? 'MCP'} — click below to view.`;
     default:
       return '✓ Published live — click below to view.';
   }
@@ -367,7 +369,10 @@ function TaskCardBody({
   const viewerIsNotOwner =
     viewerSeat !== undefined && owner !== undefined && viewerSeat !== owner.trim().toLowerCase();
   const fit = task.fit;
-  const fitTool = fit?.status === 'ready' && task.actionKind !== undefined ? ACTION_KIND_LABELS[task.actionKind] : undefined;
+  const fitTool =
+    fit?.status === 'ready' && task.actionKind !== undefined
+      ? (fit.mcpLabel ?? task.mcpTarget?.label ?? ACTION_KIND_LABELS[task.actionKind])
+      : undefined;
   const fitUnavailable = fit?.status === 'error';
 
   const stepIndex =

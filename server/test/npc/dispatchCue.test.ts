@@ -31,6 +31,8 @@ function taskTitles(item: Scenario['agenda'][number]): string[] {
         return `Email the supplier about the ${topic}`;
       case 'wiki_page':
         return `Update the ${topic} wiki page`;
+      case 'mcp_tool':
+        return `Log the ${topic} action in MCP`;
       default:
         return `Book the ${topic} review`;
     }

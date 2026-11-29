@@ -29,6 +29,8 @@ export function artifactLinkText(task: Task): string {
       return 'Open live in Mailpit ↗';
     case 'calendar_event':
       return 'Open live in Calendar ↗';
+    case 'mcp_tool':
+      return `Open live in ${task.mcpTarget?.label ?? task.fit?.mcpLabel ?? 'MCP'} ↗`;
     default:
       return 'Open live artifact ↗';
   }

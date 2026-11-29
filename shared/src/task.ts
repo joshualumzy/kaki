@@ -4,7 +4,13 @@ import { isRoleIn } from './scenario';
 import type { Scenario } from './scenarioTypes';
 
 /** The kind of background action a task can run for its assignee. */
-export type ActionKind = 'gitea_issue' | 'mattermost_post' | 'email' | 'wiki_page' | 'calendar_event';
+export type ActionKind =
+  | 'gitea_issue'
+  | 'mattermost_post'
+  | 'email'
+  | 'wiki_page'
+  | 'calendar_event'
+  | 'mcp_tool';
 
 /** Why the server created a task itself, when it is a meeting milestone rather than a follow-up. */
 export type TaskPurpose = 'meeting_minutes';
@@ -14,6 +20,13 @@ export interface ActionDraft {
   target: string;
   subject: string;
   body: string;
+}
+
+/** The exact MCP server and tool chosen for an `mcp_tool` task. */
+export interface McpTarget {
+  server: string;
+  tool: string;
+  label?: string;
 }
 
 /** Where the fit check for a to-do stands. */
@@ -30,6 +43,12 @@ export interface ActionFit {
   reason: string;
   /** Set when the to-do's tool is not connected in this workspace: the card can never be sent. */
   toolMissing?: true;
+  /** The chosen MCP server name when `kind === 'mcp_tool'`. */
+  mcpServer?: string;
+  /** The chosen MCP tool name when `kind === 'mcp_tool'`. */
+  mcpTool?: string;
+  /** Human-readable label for the chosen MCP tool when `kind === 'mcp_tool'`. */
+  mcpLabel?: string;
 }
 
 /** Lifecycle state of a task on the Shared Action Panel. */
@@ -101,6 +120,8 @@ export interface Task {
   /** The assignee's own grounded commitment this task came from, if they volunteered for it directly. */
   assignmentEvidence?: AssignmentEvidence;
   mode?: 'ACTION_AGENT' | 'MANUAL';
+  /** The exact MCP server and tool selected when this task was claimed as an `mcp_tool` action. */
+  mcpTarget?: McpTarget;
   draft?: ActionDraft;
   artifactUrl?: string;
   error?: string;
@@ -153,6 +174,7 @@ export const ACTION_KINDS: readonly ActionKind[] = [
   'email',
   'wiki_page',
   'calendar_event',
+  'mcp_tool',
 ];
 
 /** The short tool name a person sees for each action kind. */
@@ -162,6 +184,7 @@ export const ACTION_KIND_LABELS: Record<ActionKind, string> = {
   email: 'Email',
   wiki_page: 'Wiki',
   calendar_event: 'Calendar',
+  mcp_tool: 'MCP',
 };
 
 const TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> = {
@@ -204,11 +227,43 @@ export function isActionDraft(value: unknown): value is ActionDraft {
   );
 }
 
+/** True when a value names an MCP server and tool, with an optional non-empty label. */
+export function isMcpTarget(value: unknown): value is McpTarget {
+  return (
+    isObject(value) &&
+    isNonEmptyString(value.server) &&
+    isNonEmptyString(value.tool) &&
+    (value.label === undefined || isNonEmptyString(value.label))
+  );
+}
+
 /** True when a value is a cached fit judgement with a valid status and, for ready, a known kind. */
 export function isActionFit(value: unknown): value is ActionFit {
   if (!isObject(value) || typeof value.reason !== 'string') return false;
-  if (value.status === 'ready') return isActionKind(value.kind);
-  if (value.status === 'none' || value.status === 'error') return value.kind === undefined;
+  if (value.toolMissing !== undefined && value.toolMissing !== true) return false;
+  if (value.status === 'ready') {
+    if (!isActionKind(value.kind)) return false;
+    if (value.kind === 'mcp_tool') {
+      return (
+        (value.mcpServer === undefined || isNonEmptyString(value.mcpServer)) &&
+        (value.mcpTool === undefined || isNonEmptyString(value.mcpTool)) &&
+        (value.mcpLabel === undefined || isNonEmptyString(value.mcpLabel))
+      );
+    }
+    return (
+      value.mcpServer === undefined &&
+      value.mcpTool === undefined &&
+      value.mcpLabel === undefined
+    );
+  }
+  if (value.status === 'none' || value.status === 'error') {
+    return (
+      value.kind === undefined &&
+      value.mcpServer === undefined &&
+      value.mcpTool === undefined &&
+      value.mcpLabel === undefined
+    );
+  }
   return false;
 }
 
@@ -251,6 +306,7 @@ export function isTask(value: unknown, scenario: Scenario): value is Task {
       (typeof value.sourceSeconds === 'number' && Number.isFinite(value.sourceSeconds) && value.sourceSeconds >= 0)) &&
     (value.assignmentEvidence === undefined || isAssignmentEvidence(value.assignmentEvidence)) &&
     (value.mode === undefined || value.mode === 'ACTION_AGENT' || value.mode === 'MANUAL') &&
+    (value.mcpTarget === undefined || isMcpTarget(value.mcpTarget)) &&
     (value.draft === undefined || isActionDraft(value.draft)) &&
     (value.fit === undefined || isActionFit(value.fit)) &&
     (value.artifactUrl === undefined || isString(value.artifactUrl)) &&
@@ -269,10 +325,11 @@ export function isSuggestInput(value: unknown, scenario: Scenario): value is Sug
     isNonEmptyString(value.context) &&
     isRoleIn(scenario, value.suggestedAssignee) &&
     (value.actionKind === undefined || isActionKind(value.actionKind)) &&
-    // `purpose` and `fromSettlement` are server-internal: a request body carrying either is rejected, never
-    // silently accepted.
+    // `purpose`, `fromSettlement`, and `mcpTarget` are server-internal: a request body carrying any of them is
+    // rejected, never silently accepted.
     !('purpose' in value) &&
     !('fromSettlement' in value) &&
+    !('mcpTarget' in value) &&
     (value.decisionSource === undefined || isNonEmptyString(value.decisionSource)) &&
     (value.agendaItemTitle === undefined || isNonEmptyString(value.agendaItemTitle)) &&
     (value.cardId === undefined || isNonEmptyString(value.cardId))
