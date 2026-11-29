@@ -130,7 +130,8 @@ export interface AuthStore {
   /**
    * Upsert a Google user by `google_sub`, and on first sign-in create their personal workspace
    * with them as admin in the same transaction. A second sign-in neither duplicates the user nor
-   * the workspace.
+   * the workspace. Throws `EmailAlreadyUsedError` if the email already belongs to a password
+   * account or another Google account.
    */
   createGoogleUser(input: {
     googleSub: string;
@@ -379,7 +380,7 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
         if (existing !== undefined) {
           const emailOwner = userIdByEmail.get(emailKey);
           if (emailOwner !== undefined && emailOwner !== existing.id) {
-            throw new Error('That email already belongs to another account.');
+            throw new EmailAlreadyUsedError('That email already belongs to another account.');
           }
           const updated: UserRecord = { ...existing, name, email, picture: picture ?? existing.picture };
           userIdByEmail.delete(normalizeEmail(existing.email));
@@ -391,7 +392,12 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
         const existing = usersById.get(existingByEmailId);
         if (existing === undefined) throw new Error('The existing user row is missing');
         if (existing.googleSub !== null && existing.googleSub !== googleSub) {
-          throw new Error('That email already belongs to another Google account.');
+          throw new EmailAlreadyUsedError('That email already belongs to another Google account.');
+        }
+        if (existing.passwordHash !== null) {
+          throw new EmailAlreadyUsedError(
+            'An account with that email already exists. Sign in with your email and password instead.',
+          );
         }
         const linked: UserRecord = { ...existing, googleSub: existing.googleSub ?? googleSub, name, picture: picture ?? existing.picture };
         rememberUser(linked);
@@ -419,7 +425,7 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
       if (existing === undefined) return;
       const emailOwner = userIdByEmail.get(normalizeEmail(email));
       if (emailOwner !== undefined && emailOwner !== id) {
-        throw new Error('That email already belongs to another account.');
+        throw new EmailAlreadyUsedError('That email already belongs to another account.');
       }
       userIdByEmail.delete(normalizeEmail(existing.email));
       rememberUser({ ...existing, name, email, ...(picture === undefined ? {} : { picture }) });

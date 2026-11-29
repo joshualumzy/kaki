@@ -92,10 +92,11 @@ interface BuiltApp {
   base: string;
 }
 
-async function buildApp(withGoogle = true): Promise<BuiltApp> {
+async function buildApp(withGoogle = true, withPassword = false): Promise<BuiltApp> {
   const store = createMemoryAuthStore();
   const auth = createAuth({
     store,
+    ...(withPassword ? { password: true } : {}),
     ...(withGoogle
       ? {
           google: createGoogleSignIn({
@@ -264,5 +265,59 @@ describe('Google sign-in', () => {
     expect(response.status).toBe(303);
     const query = new URLSearchParams({ error: GOOGLE_NOT_SET_UP_MESSAGE, next: '/new' });
     expect(response.headers.get('location')).toBe(`/signin?${query.toString()}`);
+  });
+
+  it('refuses to link Google OAuth onto a pre-registered password account (pre-account takeover)', async () => {
+    const { base, store } = await buildApp(true, true);
+
+    const registered = await fetch(`${base}/api/auth/password/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Pre-registered Attacker',
+        email: 'victim@company.com',
+        password: 'attacker-known-password',
+      }),
+    });
+    expect(registered.status).toBe(200);
+
+    const signIn = await startSignIn(base, '/new');
+    issuedToken = token(
+      claims({
+        sub: 'google-victim-sub',
+        email: 'Victim@Company.com',
+        name: 'Real Victim',
+      }),
+    );
+
+    const apiCallback = await callback(base, signIn.state, signIn.cookie);
+    expect(apiCallback.status).toBe(409);
+    expect(cookiePair(setCookies(apiCallback), 'kaki_session')).toBeUndefined();
+    expect(await apiCallback.json()).toEqual({
+      error: 'An account with that email already exists. Sign in with your email and password instead.',
+    });
+
+    // Browser HTML callback redirects cleanly to /signin with the plain error message.
+    const htmlSignIn = await startSignIn(base, '/new');
+    const htmlCallback = await fetch(
+      `${base}/api/auth/google/callback?code=auth-code&state=${encodeURIComponent(htmlSignIn.state)}`,
+      {
+        redirect: 'manual',
+        headers: {
+          cookie: htmlSignIn.cookie,
+          accept: 'text/html,application/xhtml+xml',
+        },
+      },
+    );
+    expect(htmlCallback.status).toBe(303);
+    expect(cookiePair(setCookies(htmlCallback), 'kaki_session')).toBeUndefined();
+    expect(htmlCallback.headers.get('location')).toContain(
+      '/signin?error=An+account+with+that+email+already+exists.',
+    );
+
+    // The pre-registered row was never linked to the victim's Google sub.
+    expect(await store.findUserByGoogleSub('google-victim-sub')).toBeUndefined();
+    const existing = await store.findUserByEmail('victim@company.com');
+    expect(existing?.googleSub).toBeNull();
   });
 });

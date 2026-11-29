@@ -558,6 +558,15 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
       }),
     ).rejects.toBeInstanceOf(EmailAlreadyUsedError);
 
+    await expect(
+      store.createGoogleUser({
+        googleSub: `google-${randomUUID()}`,
+        name: 'Google Claimer',
+        email: created.email.toUpperCase(),
+      }),
+    ).rejects.toThrow(/Sign in with your email and password instead/);
+    expect((await store.findUserById(created.id))?.googleSub).toBeNull();
+
     const newHash = await hashPassword('updated-password-456');
     expect(await store.setUserPassword({ userId: created.id, passwordHash: newHash })).toBe(true);
     const updated = await store.findUserById(created.id);

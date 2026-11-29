@@ -321,6 +321,7 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
     },
 
     async createGoogleUser({ googleSub, name, email, picture = null }) {
+      const emailKey = normalizeEmail(email);
       const client = await pool.connect();
       try {
         await client.query('begin');
@@ -330,6 +331,16 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
         );
         const subRow = existingBySub.rows[0];
         if (subRow !== undefined) {
+          if (normalizeEmail(subRow.email) !== emailKey) {
+            const conflict = await client.query(
+              'select 1 from users where lower(email) = $1 and id <> $2 for update',
+              [emailKey, subRow.id],
+            );
+            if ((conflict.rowCount ?? 0) > 0) {
+              await client.query('rollback');
+              throw new EmailAlreadyUsedError('That email already belongs to another account.');
+            }
+          }
           const updated = await client.query<UserRow>(
             `update users set name = $2, email = $3, picture = $4 where id = $1 returning ${USER_COLUMNS}`,
             [subRow.id, name, email, picture],
@@ -341,12 +352,19 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
 
         const existingByEmail = await client.query<UserRow>(
           `select ${USER_COLUMNS} from users where lower(email) = $1 for update`,
-          [normalizeEmail(email)],
+          [emailKey],
         );
         const emailRow = existingByEmail.rows[0];
         if (emailRow !== undefined) {
           if (emailRow.google_sub !== null && emailRow.google_sub !== googleSub) {
-            throw new Error('That email already belongs to another Google account.');
+            await client.query('rollback');
+            throw new EmailAlreadyUsedError('That email already belongs to another Google account.');
+          }
+          if (emailRow.password_hash !== null) {
+            await client.query('rollback');
+            throw new EmailAlreadyUsedError(
+              'An account with that email already exists. Sign in with your email and password instead.',
+            );
           }
           const linked = await client.query<UserRow>(
             `update users set google_sub = $2, name = $3, picture = $4 where id = $1 returning ${USER_COLUMNS}`,
@@ -384,6 +402,7 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
           // A simultaneous first sign-in may have inserted the same google_sub; use that row.
           const raced = await findUserByGoogleSub(pool, googleSub);
           if (raced !== undefined) return raced;
+          throw new EmailAlreadyUsedError('An account with that email already exists.');
         }
         throw error;
       } finally {
@@ -392,11 +411,38 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
     },
 
     async updateUserProfile({ id, name, email, picture }) {
-      if (picture === undefined) {
-        await pool.query('update users set name = $2, email = $3 where id = $1', [id, name, email]);
-        return;
+      const emailKey = normalizeEmail(email);
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const conflict = await client.query(
+          'select 1 from users where lower(email) = $1 and id <> $2 for update',
+          [emailKey, id],
+        );
+        if ((conflict.rowCount ?? 0) > 0) {
+          await client.query('rollback');
+          throw new EmailAlreadyUsedError('That email already belongs to another account.');
+        }
+        if (picture === undefined) {
+          await client.query('update users set name = $2, email = $3 where id = $1', [id, name, email]);
+        } else {
+          await client.query('update users set name = $2, email = $3, picture = $4 where id = $1', [
+            id,
+            name,
+            email,
+            picture,
+          ]);
+        }
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined);
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+          throw new EmailAlreadyUsedError('That email already belongs to another account.');
+        }
+        throw error;
+      } finally {
+        client.release();
       }
-      await pool.query('update users set name = $2, email = $3, picture = $4 where id = $1', [id, name, email, picture]);
     },
 
     async createSession(session) {
