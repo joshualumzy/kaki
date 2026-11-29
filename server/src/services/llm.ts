@@ -589,19 +589,39 @@ export function assertLlmEnv(
   return slots;
 }
 
-/** Wrap a main client with its backup, so one failure moves the whole call to the backup model. */
-function withFallback(
-  primary: ReturnType<typeof createOpenAiLlm>,
-  fallback: ReturnType<typeof createOpenAiLlm>,
+const DEFAULT_FALLBACK_COOLDOWN_MS = 60_000;
+
+/** Timing overrides for primary-to-backup fallback cooldown. */
+export interface FallbackOptions {
+  cooldownMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Wrap a main client with its backup. One failure moves the call to the backup model and cools
+ * down the main client briefly so back-to-back calls skip a slow or failing primary.
+ */
+export function withFallback(
+  primary: LlmClient,
+  fallback: LlmClient,
   primaryModel: string,
   fallbackModel: string,
+  { cooldownMs = DEFAULT_FALLBACK_COOLDOWN_MS, now = Date.now }: FallbackOptions = {},
 ): LlmClient {
+  let cooldownUntil = 0;
+
   return {
     async complete(messages, options) {
+      if (now() < cooldownUntil) {
+        return await fallback.complete(messages, options);
+      }
       try {
-        return await primary.complete(messages, options);
+        const reply = await primary.complete(messages, options);
+        cooldownUntil = 0;
+        return reply;
       } catch (error) {
         if (options?.signal?.aborted === true) throw error;
+        cooldownUntil = now() + cooldownMs;
         console.warn(fallbackWarning(primaryModel, error, fallbackModel));
         return await fallback.complete(messages, options);
       }
@@ -616,14 +636,23 @@ function withFallback(
         if (fallback.stream !== undefined) yield* fallback.stream(messages, options);
         return;
       }
+      if (fallback.stream !== undefined && now() < cooldownUntil) {
+        yield* fallback.stream(messages, options);
+        return;
+      }
       let yieldedAny = false;
       try {
         for await (const chunk of primary.stream(messages, options)) {
-          yieldedAny = true;
+          if (!yieldedAny) {
+            yieldedAny = true;
+            cooldownUntil = 0;
+          }
           yield chunk;
         }
+        cooldownUntil = 0;
       } catch (error) {
         if (yieldedAny || options?.signal?.aborted === true || fallback.stream === undefined) throw error;
+        cooldownUntil = now() + cooldownMs;
         console.warn(fallbackWarning(primaryModel, error, fallbackModel));
         yield* fallback.stream(messages, options);
       }
@@ -644,10 +673,15 @@ function clientFromEnv(
   env: NodeJS.ProcessEnv,
   tier: ModelTier,
   timeoutMs: number | undefined,
+  fallbackOptions?: FallbackOptions,
 ): LlmClient | undefined {
   const slots = llmSlotsFromEnv(env);
   const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
   const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
+  const envCooldownMs = positiveIntegerFromEnv(
+    env.KAKI_LLM_FALLBACK_COOLDOWN_MS,
+    'KAKI_LLM_FALLBACK_COOLDOWN_MS',
+  );
   const modelOf = (settings: LlmProviderSettings): string =>
     tier === 'smart' ? settings.smartModel : settings.model;
   // A missing key means "no LLM configured"; a malformed setting must still throw by name.
@@ -675,28 +709,38 @@ function clientFromEnv(
     reasoningControl: backupSettings.reasoningControl,
   });
 
-  return withFallback(primary, fallback, modelOf(primarySettings), modelOf(backupSettings));
+  const cooldownMs = fallbackOptions?.cooldownMs ?? envCooldownMs;
+  return withFallback(primary, fallback, modelOf(primarySettings), modelOf(backupSettings), {
+    ...(cooldownMs === undefined ? {} : { cooldownMs }),
+    ...(fallbackOptions?.now === undefined ? {} : { now: fallbackOptions.now }),
+  });
 }
 
 /**
  * The fast client: AI attendees, host cues, the action fit check and the wingman. Each provider
  * uses its own fast model (its `*_LLM_MODEL`).
  */
-export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+export function llmFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackOptions?: FallbackOptions,
+): LlmClient | undefined {
   rejectOldLlmEnv(env);
   const timeoutMs = positiveIntegerFromEnv(env.KAKI_LLM_TIMEOUT_MS, 'KAKI_LLM_TIMEOUT_MS');
-  return clientFromEnv(env, 'fast', timeoutMs);
+  return clientFromEnv(env, 'fast', timeoutMs, fallbackOptions);
 }
 
 /**
  * The smart client: the notetaker and the task-card drafting modules. Each provider uses its own
  * smart model (its `*_LLM_SMART_MODEL`), and it has its own timeout so a longer analysis can finish.
  */
-export function smartLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+export function smartLlmFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackOptions?: FallbackOptions,
+): LlmClient | undefined {
   rejectOldLlmEnv(env);
   const timeoutMs = positiveIntegerFromEnv(
     env.KAKI_LLM_SMART_TIMEOUT_MS ?? env.KAKI_LLM_TIMEOUT_MS,
     'KAKI_LLM_SMART_TIMEOUT_MS',
   );
-  return clientFromEnv(env, 'smart', timeoutMs);
+  return clientFromEnv(env, 'smart', timeoutMs, fallbackOptions);
 }
