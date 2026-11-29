@@ -51,9 +51,9 @@ const workspace = {
   counts: { meetings: 1, todos: 1, records: 0 },
 };
 
-function renderPage() {
+function renderPage(entry = '/workspaces/ws-1/meetings/mtg-1') {
   render(
-    <MemoryRouter initialEntries={['/workspaces/ws-1/meetings/mtg-1']}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/workspaces/:id/meetings/:meetingId" element={<MeetingHistoryPage />} />
         <Route path="/workspaces/:id" element={<p>workspace</p>} />
@@ -300,5 +300,57 @@ describe('MeetingHistoryPage', () => {
     expect(await screen.findByRole('heading', { name: 'Weekly planning' })).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('The wiki rejected the login.');
     expect(screen.getByRole('button', { name: 'Retry publishing' })).toBeTruthy();
+  });
+
+  it('lets the sample-workspace meeting owner tick to-dos without false admin or wiki-connect prompts', async () => {
+    const toggles: unknown[] = [];
+    installFetch({
+      'GET /api/workspaces': () =>
+        reply([
+          ...workspaces,
+          { id: 'sample-nanyang-kopi', name: 'Nanyang Kopi (sample)', kind: 'sample', role: 'member' },
+        ]),
+      'GET /api/workspaces/sample-nanyang-kopi': () =>
+        reply({
+          id: 'sample-nanyang-kopi',
+          name: 'Nanyang Kopi (sample)',
+          kind: 'sample',
+          readOnly: true,
+          people: [],
+          tools: [{ kind: 'wiki', connected: true, settings: {}, lastOkAt: null }],
+          meetings: [],
+          counts: { meetings: 0, todos: 0, records: 0 },
+        }),
+      'GET /api/workspaces/sample-nanyang-kopi/meetings/mtg-sample/minutes': () =>
+        reply({
+          id: 'mtg-sample',
+          title: 'Lunch service readiness',
+          date: '2026-11-20T10:00:00.000Z',
+          minutes: '## Decisions\n\nOrder extra kaya.',
+          todos: [{ id: 'task-1', title: 'Order kaya', owner: 'Chef', status: 'SUGGESTED', done: false }],
+          canEdit: true,
+          canPublish: false,
+          wikiConnected: false,
+          publish: null,
+        }),
+      'POST /api/workspaces/sample-nanyang-kopi/meetings/mtg-sample/todos/task-1': (init) => {
+        toggles.push(JSON.parse(String(init?.body)));
+        return reply({
+          todos: [{ id: 'task-1', title: 'Order kaya', owner: 'Chef', status: 'SUGGESTED', done: true }],
+        });
+      },
+    });
+    renderPage('/workspaces/sample-nanyang-kopi/meetings/mtg-sample');
+
+    expect(await screen.findByRole('heading', { name: 'Lunch service readiness' })).toBeTruthy();
+    const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+    expect(checkbox.disabled).toBe(false);
+    expect(screen.queryByText(/Only the meeting owner or a workspace admin/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Approve & publish' })).toBeNull();
+    expect(screen.queryByText(/Connect Wiki\.js in the workspace/)).toBeNull();
+    expect(screen.getByText(/not published to the sample wiki/)).toBeTruthy();
+
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(toggles).toEqual([{ done: true }]));
   });
 });

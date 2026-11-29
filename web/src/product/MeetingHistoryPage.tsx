@@ -180,7 +180,10 @@ export function MeetingHistoryPage() {
     }
   }
 
+  const isSampleWorkspace = workspace?.kind === 'sample' || workspace?.readOnly === true;
   const hasConnectedTool = workspace?.tools.some((tool) => tool.connected) ?? false;
+  const canPublishMinutes =
+    minutes !== null && (minutes.canPublish ?? minutes.canEdit) && !isSampleWorkspace;
   const publish = minutes?.publish ?? null;
   const published = publish?.status === 'published';
   const publishPending = publishing || publish?.status === 'publishing';
@@ -256,7 +259,11 @@ export function MeetingHistoryPage() {
                   </ul>
                 )}
                 {minutes.canEdit ? null : (
-                  <p className="product-hint">Only the meeting owner or a workspace admin can tick a to-do.</p>
+                  <p className="product-hint">
+                    {isSampleWorkspace
+                      ? 'Only the meeting owner can tick a to-do.'
+                      : 'Only the meeting owner or a workspace admin can tick a to-do.'}
+                  </p>
                 )}
                 {todoError === null ? null : (
                   <p className="product-error" role="alert">
@@ -270,9 +277,11 @@ export function MeetingHistoryPage() {
                   <h2 className="product-section-title">Minutes</h2>
                 </div>
                 <p className="product-note">
-                  {hasConnectedTool
-                    ? 'Kaki keeps this copy of the minutes with the meeting, whatever tools are connected.'
-                    : 'No tool is connected here, so this is Kaki’s own copy. Copy or download the minutes.'}
+                  {isSampleWorkspace
+                    ? 'Sample workspace minutes stay here as Kaki’s own copy and are not published to the sample wiki. Copy or download the minutes.'
+                    : hasConnectedTool
+                      ? 'Kaki keeps this copy of the minutes with the meeting, whatever tools are connected.'
+                      : 'No tool is connected here, so this is Kaki’s own copy. Copy or download the minutes.'}
                 </p>
                 {minutes.minutes === null ? (
                   <p className="product-hint" role="status">
@@ -314,7 +323,7 @@ export function MeetingHistoryPage() {
                       <p className="product-note" role="status">
                         Publishing the minutes to the team wiki…
                       </p>
-                    ) : !minutes.canEdit ? null : !minutes.wikiConnected ? (
+                    ) : !canPublishMinutes ? null : !minutes.wikiConnected ? (
                       <p className="product-note">
                         No wiki is connected in this workspace, so Kaki can’t publish these minutes
                         here. Connect Wiki.js in the workspace to publish them.

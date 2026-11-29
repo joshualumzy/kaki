@@ -485,10 +485,11 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
       sendJson(response, 500, { error: 'Meeting storage is unavailable.' });
       return;
     }
-    // The sample workspace is built in and read-only: it has no members, but a person may list
-    // their own real meetings there and read their minutes. They may not edit its to-dos or publish.
+    // The sample workspace is built in and has no members: a person may list their own ended
+    // meetings there, read their minutes, and tick their own to-dos, while wiki publishing stays off.
     const isSample = historyWorkspaceId === SAMPLE_WORKSPACE_ID;
-    if (isSample && (method !== 'GET' || todoId !== undefined || isPublishing)) {
+    const isTodoToggle = method === 'POST' && todoId !== undefined;
+    if (isSample && ((method !== 'GET' && !isTodoToggle) || isPublishing)) {
       sendJson(response, 403, { error: "The sample workspace's meetings are read-only" });
       return;
     }
@@ -535,10 +536,12 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
       sendJson(response, 409, { error: 'This meeting has not ended yet.' });
       return;
     }
-    const canEdit = !isSample && (meeting.ownerUserId === userId || membership === 'admin');
+    const canEdit = meeting.ownerUserId === userId || membership === 'admin';
+    const canPublish = !isSample && canEdit;
 
     if (method === 'GET' && todoId === undefined && path.endsWith('/minutes')) {
       const wikiConnected =
+        !isSample &&
         context.workspaceTools !== undefined &&
         (await context.workspaceTools.get(historyWorkspaceId, 'wiki')) !== undefined;
       sendJson(response, 200, {
@@ -548,6 +551,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         minutes: meeting.minutes?.minutes ?? null,
         todos: meeting.minutes?.todos ?? [],
         canEdit,
+        canPublish,
         wikiConnected,
         publish: meeting.minutesPublish ?? null,
       });
@@ -559,7 +563,11 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         sendJson(response, 404, { error: 'Not found' });
         return;
       }
-      if (!canEdit) {
+      if (isSample) {
+        sendJson(response, 403, { error: "The sample workspace's meetings are read-only" });
+        return;
+      }
+      if (!canPublish) {
         sendJson(response, 403, {
           error: 'Only the meeting owner or a workspace admin can publish the minutes.',
         });
