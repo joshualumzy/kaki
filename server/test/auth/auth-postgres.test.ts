@@ -368,7 +368,7 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
       secondMeeting.id,
     ]);
     await postgres.pool.query(
-      'create table if not exists knowledge_chunks (workspace_id text not null, ref text not null)',
+      "create table if not exists knowledge_chunks (workspace_id text not null, source text not null default 'wiki', ref text not null)",
     );
     await postgres.pool.query(
       'insert into knowledge_chunks (workspace_id, ref) values ($1, $2), ($3, $4)',

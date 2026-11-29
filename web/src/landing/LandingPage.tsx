@@ -18,6 +18,8 @@ export function LandingPage() {
 
   const signedIn =
     auth.status === 'ready' && auth.me.authEnabled && auth.me.kind === 'user';
+  const localMode =
+    auth.status === 'ready' && auth.me.authEnabled && auth.me.providers?.local === true;
 
   async function enterCode(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -71,7 +73,7 @@ export function LandingPage() {
           {auth.status === 'loading' ? (
             <p className="landing-hint" role="status">Checking sign-in…</p>
           ) : (
-            <Link className="landing-go" to="/signin?next=/new">
+            <Link className="landing-go" to={localMode ? '/new' : '/signin?next=/new'}>
               Run a team meeting
             </Link>
           )}

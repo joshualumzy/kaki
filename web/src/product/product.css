@@ -994,6 +994,57 @@
   flex: 0 0 auto;
 }
 
+.signin-local,
+.signin-password {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 22rem;
+}
+
+.signin-local {
+  align-items: center;
+}
+
+.signin-local .btn {
+  width: 100%;
+}
+
+.signin-tabs {
+  justify-content: center;
+}
+
+.signin-form {
+  text-align: left;
+}
+
+.signin-form .btn {
+  width: 100%;
+}
+
+.signin-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 22rem;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.signin-divider::before,
+.signin-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--color-border);
+}
+
 @media (min-width: 48rem) {
   .product-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
