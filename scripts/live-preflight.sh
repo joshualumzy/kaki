@@ -10,8 +10,17 @@ bad() { echo "FAIL  $1"; fail=1; }
 
 # 1. Keys: only whether a name is set, never the value. A key set in the shell wins over .env (which
 #    may be absent); the Gitea and Mattermost tokens are also read from docker/.env, where `npm run seed` generates them.
-for key in SOCLAAS_LLM_API_KEY FEIFEI_DEEPSEEK_API_KEY AZURE_SPEECH_KEY AZURE_SPEECH_REGION \
-           GITEA_TOKEN MATTERMOST_TOKEN; do
+llm_keys_set=()
+for llm_key in OPENAI_API_KEY SOCLAAS_LLM_API_KEY FEIFEI_DEEPSEEK_API_KEY; do
+  if key_is_set "$llm_key" .env; then llm_keys_set+=("$llm_key"); fi
+done
+if [ "${#llm_keys_set[@]}" -gt 0 ]; then
+  ok "LLM key is set (${llm_keys_set[*]})"
+else
+  bad "No LLM key is set (set OPENAI_API_KEY, SOCLAAS_LLM_API_KEY, or FEIFEI_DEEPSEEK_API_KEY in .env or the environment)"
+fi
+
+for key in AZURE_SPEECH_KEY AZURE_SPEECH_REGION GITEA_TOKEN MATTERMOST_TOKEN; do
   case "$key" in
     GITEA_TOKEN|MATTERMOST_TOKEN) files=".env docker/.env" ;;
     *) files=".env" ;;

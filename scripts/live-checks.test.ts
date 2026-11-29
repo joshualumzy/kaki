@@ -47,12 +47,15 @@ describe('required keys in .env.example', () => {
     expect(listed(run('required_keys "$@"', [example]))).toEqual(['TEST_ONE', 'TEST_TWO']);
   });
 
-  it('has a required line whose keys are all fillable in the repo .env.example', () => {
+  it('has required and required-any lines whose keys are all fillable in the repo .env.example', () => {
     const path = join(repo, '.env.example');
     const keys = listed(run('required_keys "$@"', [path]));
+    const anyGroups = listed(run('required_any_groups "$@"', [path]));
     expect(keys.length).toBeGreaterThan(0);
+    expect(anyGroups).toEqual(['OPENAI_API_KEY SOCLAAS_LLM_API_KEY FEIFEI_DEEPSEEK_API_KEY']);
     const text = readFileSync(path, 'utf8');
-    for (const key of keys) expect(text).toMatch(new RegExp(`^${key}=`, 'm'));
+    const allKeys = [...keys, ...anyGroups.flatMap((group) => group.split(/\s+/).filter(Boolean))];
+    for (const key of allKeys) expect(text).toMatch(new RegExp(`^${key}=`, 'm'));
   });
 });
 
@@ -107,8 +110,82 @@ describe('missing required keys', () => {
     const example = join(repo, '.env.example');
     const missing = join(tempDir(), '.env');
     const keys = listed(run('required_keys "$@"', [example]));
-    const env = Object.fromEntries(keys.map((key) => [key, 'from-environment']));
+    const anyGroups = listed(run('required_any_groups "$@"', [example]));
+    const clearedLlm = {
+      OPENAI_API_KEY: '',
+      SOCLAAS_LLM_API_KEY: '',
+      FEIFEI_DEEPSEEK_API_KEY: '',
+    };
+    const env = {
+      ...clearedLlm,
+      ...Object.fromEntries(keys.map((key) => [key, 'from-environment'])),
+      ...Object.fromEntries(anyGroups.map((group) => [group.split(/\s+/)[0]!, 'from-environment'])),
+    };
     expect(run('missing_required_keys "$@"', [missing, example], env)).toBe('');
+  });
+
+  it('accepts any single LLM provider key (OpenAI, DeepSeek, or soclaas) or Infisical dual-key, and fails when none is set', () => {
+    const example = join(repo, '.env.example');
+    const missing = join(tempDir(), '.env');
+    const baseSpeech = {
+      OPENAI_API_KEY: '',
+      SOCLAAS_LLM_API_KEY: '',
+      FEIFEI_DEEPSEEK_API_KEY: '',
+      AZURE_SPEECH_KEY: 'speech-key',
+      AZURE_SPEECH_REGION: 'southeastasia',
+    };
+
+    // Single-key OPENAI_API_KEY
+    expect(
+      run('missing_required_keys "$@"', [missing, example], {
+        ...baseSpeech,
+        OPENAI_API_KEY: 'sk-openai',
+      }),
+    ).toBe('');
+
+    // Single-key FEIFEI_DEEPSEEK_API_KEY
+    expect(
+      run('missing_required_keys "$@"', [missing, example], {
+        ...baseSpeech,
+        FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek',
+      }),
+    ).toBe('');
+
+    // Single-key SOCLAAS_LLM_API_KEY
+    expect(
+      run('missing_required_keys "$@"', [missing, example], {
+        ...baseSpeech,
+        SOCLAAS_LLM_API_KEY: 'sk-soclaas',
+      }),
+    ).toBe('');
+
+    // Dual-key SOCLAAS_LLM_API_KEY + FEIFEI_DEEPSEEK_API_KEY (Infisical setup)
+    expect(
+      run('missing_required_keys "$@"', [missing, example], {
+        ...baseSpeech,
+        SOCLAAS_LLM_API_KEY: 'sk-soclaas',
+        FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek',
+      }),
+    ).toBe('');
+
+    // Also works when the single key is in .env rather than the shell
+    const dotEnvOpenAi = tempEnv(
+      'OPENAI_API_KEY=sk-from-file\nAZURE_SPEECH_KEY=speech\nAZURE_SPEECH_REGION=southeastasia\n',
+    );
+    expect(
+      run('missing_required_keys "$@"', [dotEnvOpenAi, example], {
+        OPENAI_API_KEY: '',
+        SOCLAAS_LLM_API_KEY: '',
+        FEIFEI_DEEPSEEK_API_KEY: '',
+        AZURE_SPEECH_KEY: '',
+        AZURE_SPEECH_REGION: '',
+      }),
+    ).toBe('');
+
+    // Fails when all three LLM keys are missing
+    expect(listed(run('missing_required_keys "$@"', [missing, example], baseSpeech))).toEqual([
+      'OPENAI_API_KEY|SOCLAAS_LLM_API_KEY|FEIFEI_DEEPSEEK_API_KEY',
+    ]);
   });
 });
 

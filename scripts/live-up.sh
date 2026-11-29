@@ -14,14 +14,16 @@ if [ ! -f "$example" ]; then
   echo "FAIL  $example is missing. Restore it from git, then run  npm start  again."
   exit 1
 fi
-if [ -z "$(required_keys "$example")" ]; then
+if [ -z "$(required_keys "$example")$(required_any_groups "$example")" ]; then
   echo "FAIL  $example has no '# required:' line. Add one naming the keys a fresh clone must fill in."
   exit 1
 fi
 missing=$(missing_required_keys .env "$example")
 if [ -n "$missing" ]; then
   echo "FAIL  These required keys are missing or empty (in .env and the environment):"
-  printf '      - %s\n' $missing
+  while IFS= read -r item; do
+    [ -n "$item" ] && printf '      - %s\n' "$item"
+  done <<< "$missing"
   echo "      Fill them in .env (see $example) or export them, then run  npm start  again."
   exit 1
 fi

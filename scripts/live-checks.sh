@@ -14,6 +14,22 @@ required_keys() { # example-file
   ' "$1"
 }
 
+# Print each "# required-any:" group from .env.example, one space-separated group per line.
+required_any_groups() { # example-file
+  [ -f "$1" ] || return 1
+  awk '
+    /^#[[:space:]]*required-any:/ {
+      sub(/^#[[:space:]]*required-any:[[:space:]]*/, "")
+      n = split($0, names, /[[:space:]]+/)
+      out = ""
+      for (i = 1; i <= n; i++) {
+        if (names[i] != "") out = (out == "" ? names[i] : out " " names[i])
+      }
+      if (out != "") print out
+    }
+  ' "$1"
+}
+
 # Print the value of KEY in an env file, without the surrounding quotes, or nothing when it is not set.
 env_value() { # env-file key
   local file="$1" key="$2" line value
@@ -32,14 +48,27 @@ env_value() { # env-file key
   printf '%s' "$value"
 }
 
-# Print each required key that is missing or empty in the env file. A key already set in the shell counts as set.
+# Print each required key (or required-any group joined with "|") that is missing or empty.
+# A key already set in the shell counts as set.
 missing_required_keys() { # env-file example-file
-  local env_file="$1" example="$2" key
+  local env_file="$1" example="$2" key group satisfied candidate
   while IFS= read -r key; do
     [ -n "$key" ] || continue
     [ -n "${!key:-}" ] && continue
     [ -z "$(env_value "$env_file" "$key")" ] && echo "$key"
   done < <(required_keys "$example")
+
+  while IFS= read -r group; do
+    [ -n "$group" ] || continue
+    satisfied=0
+    for candidate in $group; do
+      if [ -n "${!candidate:-}" ] || [ -n "$(env_value "$env_file" "$candidate")" ]; then
+        satisfied=1
+        break
+      fi
+    done
+    [ "$satisfied" = 1 ] || echo "${group// /|}"
+  done < <(required_any_groups "$example")
   return 0
 }
 
