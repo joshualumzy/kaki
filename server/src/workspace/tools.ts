@@ -11,6 +11,7 @@ import {
   wikiFromEnv,
 } from '../action/tools';
 import type { WikiSettings } from '../action/wiki';
+import type { McpHttpServerSettings } from '../mcp/config';
 import { SAMPLE_WORKSPACE_ID } from './constants';
 import { decryptSecret, encryptSecret, parseSecretKey } from './secrets';
 
@@ -30,6 +31,7 @@ export interface WorkspaceTools {
   wiki?: WikiSettings;
   email?: EmailSettings;
   calendar?: CalendarSettings;
+  mcp?: McpHttpServerSettings;
   readOnly: boolean;
 }
 
