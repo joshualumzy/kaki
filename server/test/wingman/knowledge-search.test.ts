@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 import {
   MIN_VECTOR_SIMILARITY,
+  createCompanySearchFromEnv,
   createSearchCompanyData,
   parseFactsResponse,
   reciprocalRankFusion,
@@ -212,5 +213,103 @@ describe('retrieval thresholds', () => {
     const pool = postgresDouble([searchRow('off-topic', { distance: 1 - (MIN_VECTOR_SIMILARITY - 0.2) })], []);
 
     expect(await retrieveFromPostgres(pool, 'ws-a', [0.1], 'what is for lunch?', 8)).toEqual([]);
+  });
+});
+
+describe('FTS-only search without embeddings', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('skips the vector query and ranks results via Postgres tsvector when embeddings are disabled', async () => {
+    const sqlCalls: string[] = [];
+    const pool = {
+      query: async (text: string) => {
+        sqlCalls.push(text);
+        return {
+          rows: [
+            {
+              source: 'wiki',
+              ref: 'kopitiam/delivery-pricing#1-commission',
+              text: '[Wiki: Nanyang Kopi & Toast - Delivery Pricing, updated 10 Nov 2026]\n\nThe delivery app takes 32% of every order.',
+              published_at: '2026-11-10',
+            },
+          ],
+        };
+      },
+    } as unknown as Pool;
+
+    const results = await retrieveFromPostgres(pool, 'ws-a', undefined, 'delivery commission', 8);
+    expect(sqlCalls).toHaveLength(1);
+    expect(sqlCalls[0]).not.toContain('<=>');
+    expect(sqlCalls[0]).toContain('text_tsv @@ q.query');
+    expect(results).toEqual([
+      {
+        source: 'wiki',
+        ref: 'kopitiam/delivery-pricing#1-commission',
+        text: '[Wiki: Nanyang Kopi & Toast - Delivery Pricing, updated 10 Nov 2026]\n\nThe delivery app takes 32% of every order.',
+        publishedAt: '2026-11-10',
+      },
+    ]);
+  });
+
+  it('answers workspace search with only FEIFEI_DEEPSEEK_API_KEY without calling /embeddings', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      urls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  facts: [
+                    {
+                      text: 'The delivery app takes 32% of every order.',
+                      source: 'Wiki: Nanyang Kopi & Toast - Delivery Pricing',
+                      date: '2026-11-10',
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const sqlCalls: string[] = [];
+    const pool = {
+      query: async (text: string) => {
+        sqlCalls.push(text);
+        return {
+          rows: [
+            {
+              source: 'wiki',
+              ref: 'kopitiam/delivery-pricing#1-commission',
+              text: '[Wiki: Nanyang Kopi & Toast - Delivery Pricing, updated 10 Nov 2026]\n\nThe delivery app takes 32% of every order.',
+              published_at: '2026-11-10',
+            },
+          ],
+        };
+      },
+    } as unknown as Pool;
+
+    const search = createCompanySearchFromEnv(
+      { FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' },
+      pool,
+      'ws-a',
+    );
+    const facts = await search('What is the delivery commission?', 'operations_director');
+
+    expect(urls).toEqual(['https://api.deepseek.com/v1/chat/completions']);
+    expect(sqlCalls).toHaveLength(1);
+    expect(sqlCalls[0]).not.toContain('<=>');
+    expect(facts).toEqual([
+      {
+        text: 'The delivery app takes 32% of every order.',
+        source: 'Wiki: Nanyang Kopi & Toast - Delivery Pricing',
+        date: '2026-11-10',
+      },
+    ]);
   });
 });

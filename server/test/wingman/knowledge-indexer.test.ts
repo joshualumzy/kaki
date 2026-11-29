@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ensureKnowledgeSchema,
   giteaChunk,
+  indexMeetingRecord,
   mailChunk,
   mattermostThreadChunk,
   parseIssueOpenedAt,
@@ -9,7 +11,10 @@ import {
   parseMattermostSentAt,
   parseWikiUpdatedAt,
   wikiChunks,
+  writeWorkspaceChunks,
+  type Queryable,
 } from '../../src/wingman/knowledge/indexer';
+import { SAMPLE_WORKSPACE_ID } from '../../src/workspace/constants';
 
 describe('knowledge chunk dates and headers', () => {
   it('reads a wiki page date and puts it in every section header', () => {
@@ -118,5 +123,70 @@ describe('knowledge chunk dates and headers', () => {
     expect(chunk.text).toContain('cost_per_cup_sgd: 1.60');
     expect(chunk.ref).toBe('regulars_pricing/1');
     expect(chunk.publishedAt).toBe('2026-11-10');
+  });
+});
+
+describe('FTS-only indexing without embeddings', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function fakeDb(): { db: Queryable; calls: Array<{ sql: string; values: unknown[] | undefined }> } {
+    const calls: Array<{ sql: string; values: unknown[] | undefined }> = [];
+    const db = {
+      query: async (sql: string, values?: unknown[]) => {
+        calls.push({ sql, values });
+        return { rows: [], rowCount: 0 };
+      },
+    } as unknown as Queryable;
+    return { db, calls };
+  }
+
+  it('creates knowledge_chunks with nullable vector(1024) and drops NOT NULL on embedding', async () => {
+    const { db, calls } = fakeDb();
+    await ensureKnowledgeSchema(db);
+
+    const statements = calls.map((call) => call.sql);
+    expect(statements.some((sql) => /CREATE TABLE IF NOT EXISTS knowledge_chunks[\s\S]*embedding vector\(1024\)/i.test(sql))).toBe(true);
+    expect(statements.some((sql) => /embedding vector\(1024\)\s+NOT NULL/i.test(sql))).toBe(false);
+    expect(statements.some((sql) => /ALTER TABLE knowledge_chunks ALTER COLUMN embedding DROP NOT NULL/i.test(sql))).toBe(true);
+  });
+
+  it('stores chunks with embedding = NULL and never calls /embeddings in DeepSeek-only or KAKI_EMBED_PROVIDER=none mode', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const { db, calls } = fakeDb();
+
+    await indexMeetingRecord({
+      db,
+      workspaceId: SAMPLE_WORKSPACE_ID,
+      meetingId: 'm-1',
+      title: 'Morning standup',
+      text: '[Meeting: Morning standup, 2026-11-20]\n\nKopi regulars pricing.',
+      publishedAt: '2026-11-20',
+      env: { FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' },
+    });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    const insert = calls.find((call) => /INSERT INTO knowledge_chunks/i.test(call.sql));
+    expect(insert).toBeDefined();
+    expect(insert!.values).toEqual([
+      SAMPLE_WORKSPACE_ID,
+      'meeting',
+      'meeting:m-1',
+      '[Meeting: Morning standup, 2026-11-20]\n\nKopi regulars pricing.',
+      '2026-11-20',
+      null,
+      'Morning standup',
+    ]);
+
+    const { db: db2, calls: calls2 } = fakeDb();
+    await writeWorkspaceChunks(
+      db2,
+      SAMPLE_WORKSPACE_ID,
+      [{ source: 'wiki', ref: 'kopi#1', text: 'Kopi costs $1.60', publishedAt: '2026-11-10' }],
+      [null],
+      { prune: false },
+    );
+    const wikiInsert = calls2.find((call) => /INSERT INTO knowledge_chunks/i.test(call.sql));
+    expect(wikiInsert!.values?.[5]).toBeNull();
   });
 });

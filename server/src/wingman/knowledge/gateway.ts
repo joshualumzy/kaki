@@ -9,44 +9,94 @@ const EMBED_TIMEOUT_MS = 120_000;
 const CHAT_TIMEOUT_MS = 120_000;
 const EMBED_BATCH_SIZE = 16;
 
-/** The school gateway's OpenAI-compatible settings. */
+/** OpenAI-compatible chat and optional embedding settings for workspace search. */
 export interface GatewayConfig {
   baseUrl: string;
   apiKey: string;
   embedBaseUrl?: string;
   embedApiKey?: string;
   chatModel: string;
-  embedModel: string;
+  embedModel?: string;
   /** Ask the model for this many dimensions (models that can shorten their output, e.g. qwen3-embedding). */
   embedDimensions?: number;
 }
 
-const DEFAULT_EMBED_MODEL = 'qwen3-embedding';
+/** Supported embedding providers, or `'none'` for Postgres full-text search only. */
+export type EmbedProviderSetting = 'soclaas' | 'openai' | 'none';
 
-/** The missing secret names: the main LLM's key and the soclaas key that embeddings always use. */
-export function missingGatewayEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-  const required = new Set<string>(['SOCLAAS_LLM_API_KEY']);
-  const slots = llmSlotsFromEnv(env);
-  required.add(llmProviderKeyName(slots.main));
-  return [...required].filter((key) => (env[key] ?? '').trim() === '');
+const DEFAULT_SOCLAAS_EMBED_MODEL = 'qwen3-embedding';
+const DEFAULT_OPENAI_EMBED_MODEL = 'text-embedding-3-small';
+
+function parseEmbedProvider(raw: string | undefined): EmbedProviderSetting | undefined {
+  const value = raw?.trim().toLowerCase();
+  if (value === undefined || value === '') return undefined;
+  if (value === 'soclaas' || value === 'openai' || value === 'none') return value;
+  throw new Error(`Invalid KAKI_EMBED_PROVIDER: ${raw} (choose soclaas, openai or none)`);
 }
 
-/** Read the gateway settings, or undefined when the keys are not configured. */
+/** True when `config` carries an active embedding endpoint and key. */
+export function embeddingsEnabled(config: GatewayConfig | undefined): boolean {
+  return (
+    config !== undefined &&
+    typeof config.embedBaseUrl === 'string' &&
+    config.embedBaseUrl.trim() !== '' &&
+    typeof config.embedApiKey === 'string' &&
+    config.embedApiKey.trim() !== ''
+  );
+}
+
+/** The missing secret names: only the chosen main LLM provider's key is required for search. */
+export function missingGatewayEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+  const slots = llmSlotsFromEnv(env);
+  const key = llmProviderKeyName(slots.main);
+  return (env[key] ?? '').trim() === '' ? [key] : [];
+}
+
+/** Read the gateway settings, or undefined when the main LLM key is not configured. */
 export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayConfig | undefined {
   rejectOldLlmEnv(env);
+  const embedProvider = parseEmbedProvider(env.KAKI_EMBED_PROVIDER);
+  const rawDimensions = env.KAKI_EMBED_DIMENSIONS?.trim();
+  if (rawDimensions !== undefined && rawDimensions !== '') {
+    parseEmbedDimensions(rawDimensions);
+  }
   if (missingGatewayEnv(env).length > 0) return undefined;
   const slots = llmSlotsFromEnv(env);
   const chat = providerSettings(slots.main, env);
-  const soclaas = providerSettings('soclaas', env);
+
+  const hasSoclaas = (env.SOCLAAS_LLM_API_KEY ?? '').trim() !== '';
+  const hasOpenAi = (env.OPENAI_API_KEY ?? '').trim() !== '';
+
+  let embedBaseUrl: string | undefined;
+  let embedApiKey: string | undefined;
+  let embedModel: string | undefined;
+  let embedDimensions: number | undefined;
+
+  if (embedProvider === 'none') {
+    embedBaseUrl = undefined;
+    embedApiKey = undefined;
+  } else if ((embedProvider === undefined || embedProvider === 'soclaas') && hasSoclaas) {
+    const soclaas = providerSettings('soclaas', env);
+    embedBaseUrl = soclaas.baseUrl.replace(/\/+$/, '');
+    embedApiKey = soclaas.apiKey;
+    embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_SOCLAAS_EMBED_MODEL;
+    embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+  } else if ((embedProvider === undefined || embedProvider === 'openai') && hasOpenAi) {
+    const openai = providerSettings('openai', env);
+    embedBaseUrl = openai.baseUrl.replace(/\/+$/, '');
+    embedApiKey = openai.apiKey;
+    embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_OPENAI_EMBED_MODEL;
+    embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+  }
+
   return {
     baseUrl: chat.baseUrl.replace(/\/+$/, ''),
     apiKey: chat.apiKey,
-    // Embeddings always use the soclaas provider, whatever fills the chat slots.
-    embedBaseUrl: soclaas.baseUrl.replace(/\/+$/, ''),
-    embedApiKey: soclaas.apiKey,
+    embedBaseUrl,
+    embedApiKey,
     chatModel: chat.model,
-    embedModel: env.KAKI_EMBED_MODEL || DEFAULT_EMBED_MODEL,
-    embedDimensions: parseEmbedDimensions(env.KAKI_EMBED_DIMENSIONS ?? '1024'),
+    ...(embedModel === undefined ? {} : { embedModel }),
+    ...(embedDimensions === undefined ? {} : { embedDimensions }),
   };
 }
 
@@ -60,7 +110,9 @@ function parseEmbedDimensions(raw: string): number {
 
 function requireConfig(config: GatewayConfig | undefined): GatewayConfig {
   if (config === undefined) {
-    throw new Error(`Company search needs the soclaas key and the main provider's key (${missingGatewayEnv().join(', ') || 'not configured'})`);
+    throw new Error(
+      `Company search needs the main LLM provider's key (${missingGatewayEnv().join(', ') || 'not configured'})`,
+    );
   }
   return config;
 }
@@ -118,12 +170,15 @@ export async function embedTexts(
   texts: string[],
 ): Promise<number[][]> {
   const config = requireConfig(rawConfig);
+  if (!embeddingsEnabled(config)) {
+    throw new Error('Company search embeddings are disabled (no embedding provider configured)');
+  }
   if (texts.length === 0) return [];
 
   const embedConfig: GatewayConfig = {
     ...config,
-    baseUrl: config.embedBaseUrl ?? config.baseUrl,
-    apiKey: config.embedApiKey ?? config.apiKey,
+    baseUrl: config.embedBaseUrl!,
+    apiKey: config.embedApiKey!,
   };
   const result: number[][] = [];
   for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {

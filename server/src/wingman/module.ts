@@ -94,7 +94,8 @@ interface NoteRecord {
   payload: WingmanNotePayload;
 }
 
-function missingSearchEnv(env: NodeJS.ProcessEnv): string[] {
+/** The missing environment settings needed before Wingman can query workspace knowledge. */
+export function missingSearchEnv(env: NodeJS.ProcessEnv): string[] {
   return [...missingGatewayEnv(env), ...(env.POSTGRES_URL ? [] : ['POSTGRES_URL'])];
 }
 

@@ -4,7 +4,7 @@ import type { Fact, Role, SearchCompanyData } from '@kaki/shared';
 import { Pool } from 'pg';
 import { loadEnv } from '../../../../docker/seed/env';
 import { SAMPLE_WORKSPACE_ID } from '../../workspace/constants';
-import { chatComplete, embedText, gatewayConfigFromEnv, missingGatewayEnv } from './gateway';
+import { chatComplete, embedText, embeddingsEnabled, gatewayConfigFromEnv, missingGatewayEnv } from './gateway';
 import {
   createSearchCompanyData,
   retrieveFromPostgres,
@@ -22,11 +22,18 @@ interface Trace {
 
 function tracedSearch(pool: Pool, gateway: NonNullable<ReturnType<typeof gatewayConfigFromEnv>>): Trace {
   let top: RetrievedChunk[] = [];
+  const useEmbeddings = embeddingsEnabled(gateway);
   const search = createSearchCompanyData({
-    embed: (text) => embedText(gateway, text),
+    ...(useEmbeddings ? { embed: (text) => embedText(gateway, text) } : {}),
     chat: (prompt) => chatComplete(gateway, prompt),
     retrieve: (embedding, question, limit) =>
-      retrieveFromPostgres(pool, SAMPLE_WORKSPACE_ID, embedding, question, limit),
+      retrieveFromPostgres(
+        pool,
+        SAMPLE_WORKSPACE_ID,
+        useEmbeddings ? embedding : undefined,
+        question,
+        limit,
+      ),
     onRetrieved: (chunks) => {
       top = chunks.slice(0, 3);
     },

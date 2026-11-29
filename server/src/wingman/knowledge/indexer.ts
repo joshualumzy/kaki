@@ -15,7 +15,14 @@ import {
   type WorkspaceTools,
 } from '../../workspace/tools';
 import { isoDay, parseLongDay, shortDay } from './dates';
-import { embedText, embedTexts, gatewayConfigFromEnv, missingGatewayEnv, type GatewayConfig } from './gateway';
+import {
+  embedText,
+  embedTexts,
+  embeddingsEnabled,
+  gatewayConfigFromEnv,
+  missingGatewayEnv,
+  type GatewayConfig,
+} from './gateway';
 
 /** Every stored kind of searchable record; `meeting` holds an ended meeting's minutes and to-dos. */
 export type KnowledgeSource = 'wiki' | 'gitea' | 'mattermost' | 'mail' | 'postgres' | 'meeting';
@@ -564,11 +571,30 @@ function quoteIdentifier(value: string): string {
  * workspaces may use the same source and ref without colliding.
  */
 export async function ensureKnowledgeSchema(db: Queryable): Promise<void> {
+  const existing = await db.query<{ name: string | null }>('SELECT to_regclass($1) AS name', [
+    'knowledge_chunks',
+  ]);
+  if ((existing.rows?.[0]?.name ?? null) === null) {
+    await db.query('CREATE EXTENSION IF NOT EXISTS vector');
+    await db.query(
+      `CREATE TABLE IF NOT EXISTS knowledge_chunks (
+         id bigserial PRIMARY KEY,
+         workspace_id text NOT NULL DEFAULT '${SAMPLE_WORKSPACE_ID}',
+         source text NOT NULL,
+         ref text NOT NULL,
+         text text NOT NULL,
+         published_at timestamptz NOT NULL,
+         embedding vector(1024),
+         location text
+       )`,
+    );
+  }
   await db.query(
     `ALTER TABLE knowledge_chunks
        ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL DEFAULT '${SAMPLE_WORKSPACE_ID}'`,
   );
   await db.query('ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS location text');
+  await db.query('ALTER TABLE knowledge_chunks ALTER COLUMN embedding DROP NOT NULL');
   // The seeded table had UNIQUE (source, ref); that would stop a second workspace indexing its own
   // copy of the same record. Replace it with the workspace-scoped key and index.
   await db.query('ALTER TABLE knowledge_chunks DROP CONSTRAINT IF EXISTS knowledge_chunks_source_ref_key');
@@ -637,7 +663,7 @@ async function writeWorkspaceChunksIn(
   db: Queryable,
   workspaceId: string,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
   options: { prune?: boolean },
 ): Promise<void> {
   // An indexer that wakes after a workspace deletion must not recreate its private chunks. The
@@ -674,7 +700,7 @@ async function writeWorkspaceChunksIn(
         chunk.ref,
         chunk.text,
         chunk.publishedAt,
-        `[${embedding.join(',')}]`,
+        embedding === null ? null : `[${embedding.join(',')}]`,
         chunk.location ?? null,
       ],
     );
@@ -692,11 +718,12 @@ async function writeWorkspaceChunksIn(
   }
 }
 
+/** Upsert a workspace's chunks (with vectors or `null` in FTS-only mode) and optionally prune stale refs. */
 export async function writeWorkspaceChunks(
   db: Queryable,
   workspaceId: string,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
   options: { prune?: boolean } = {},
 ): Promise<void> {
   // A pool has no transaction of its own, so give this write one: the shared gate and the
@@ -724,7 +751,7 @@ async function writeSourceChunks(
   workspaceId: string,
   source: KnowledgeSource,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
 ): Promise<void> {
   const client = new Client({ connectionString: postgresUrl, connectionTimeoutMillis: 5_000 });
   await client.connect();
@@ -845,7 +872,11 @@ export async function indexWorkspaceSource(options: IndexWorkspaceSourceOptions)
   const gateway = requireGateway(options.gateway, env);
   const chunks = await readSource(source, { tools: options.tools, postgresUrl: options.postgresUrl });
   const embeddings =
-    chunks.length === 0 ? [] : await embedTexts(gateway, chunks.map((chunk) => chunk.text));
+    chunks.length === 0
+      ? []
+      : embeddingsEnabled(gateway)
+        ? await embedTexts(gateway, chunks.map((chunk) => chunk.text))
+        : chunks.map(() => null);
   await writeSourceChunks(options.postgresUrl, options.workspaceId, source, chunks, embeddings);
   log(`  ${source}: ${chunks.length} chunks for workspace ${options.workspaceId}`);
   return indexSummary(chunks);
@@ -880,7 +911,11 @@ export async function indexSampleKnowledge(
     });
     log(`  ${source}: ${chunks.length} chunks`);
     const embeddings =
-      chunks.length === 0 ? [] : await embedTexts(gateway, chunks.map((chunk) => chunk.text));
+      chunks.length === 0
+        ? []
+        : embeddingsEnabled(gateway)
+          ? await embedTexts(gateway, chunks.map((chunk) => chunk.text))
+          : chunks.map(() => null);
     await writeSourceChunks(env.POSTGRES_URL, SAMPLE_WORKSPACE_ID, source, chunks, embeddings);
     if (chunks.length > 0) {
       totals[source] = chunks.length;
@@ -918,7 +953,7 @@ export async function indexMeetingRecord(options: {
   env?: NodeJS.ProcessEnv;
 }): Promise<void> {
   const gateway = requireGateway(options.gateway, options.env ?? process.env);
-  const embedding = await embedText(gateway, options.text);
+  const embedding = embeddingsEnabled(gateway) ? await embedText(gateway, options.text) : null;
   await writeWorkspaceChunks(
     options.db,
     options.workspaceId,
