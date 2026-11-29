@@ -429,8 +429,8 @@ export function createFakeLlm(
   };
 }
 
-/** The two LLM providers. A slot names one of these; only the backup may name `none`. */
-export type LlmProviderName = 'soclaas' | 'deepseek';
+/** The LLM providers. A slot names one of these; only the backup may name `none`. */
+export type LlmProviderName = 'soclaas' | 'deepseek' | 'openai';
 
 interface ProviderDefinition {
   keyName: string;
@@ -440,7 +440,8 @@ interface ProviderDefinition {
   reasoningEnvName: string;
   defaultBaseUrl: string;
   defaultModel: string;
-  defaultSmartModel: string;
+  defaultSmartModel: string | ((env: NodeJS.ProcessEnv) => string);
+  defaultReasoningControl: boolean;
 }
 
 const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
@@ -453,6 +454,7 @@ const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
     defaultBaseUrl: 'https://soclaas-api.comp.nus.edu.sg/v1',
     defaultModel: 'qwen3.6:35b',
     defaultSmartModel: 'x-test-2',
+    defaultReasoningControl: true,
   },
   deepseek: {
     keyName: 'FEIFEI_DEEPSEEK_API_KEY',
@@ -463,6 +465,18 @@ const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-flash',
     defaultSmartModel: 'deepseek-flash',
+    defaultReasoningControl: true,
+  },
+  openai: {
+    keyName: 'OPENAI_API_KEY',
+    baseEnvName: 'OPENAI_BASE_URL',
+    modelEnvName: 'OPENAI_LLM_MODEL',
+    smartModelEnvName: 'OPENAI_LLM_SMART_MODEL',
+    reasoningEnvName: 'OPENAI_LLM_REASONING_CONTROL',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    defaultSmartModel: (env) => env.OPENAI_LLM_MODEL?.trim() || 'gpt-4o',
+    defaultReasoningControl: false,
   },
 };
 
@@ -478,22 +492,25 @@ export interface LlmProviderSettings {
 
 /** The old slot setting names, and the provider setting that replaces each. */
 const OLD_LLM_ENV_NAMES: Record<string, string> = {
-  KAKI_LLM_BASE_URL: 'SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL',
-  KAKI_LLM_API_KEY: 'SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY',
-  KAKI_LLM_MODEL: 'SOCLAAS_LLM_MODEL or DEEPSEEK_LLM_MODEL',
-  KAKI_LLM_REASONING_CONTROL: 'SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL',
+  KAKI_LLM_BASE_URL: 'OPENAI_BASE_URL, SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL',
+  KAKI_LLM_API_KEY: 'SOCLAAS_LLM_API_KEY, FEIFEI_DEEPSEEK_API_KEY or OPENAI_API_KEY',
+  KAKI_LLM_MODEL: 'OPENAI_LLM_MODEL, SOCLAAS_LLM_MODEL or DEEPSEEK_LLM_MODEL',
+  KAKI_LLM_REASONING_CONTROL:
+    'OPENAI_LLM_REASONING_CONTROL, SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL',
   KAKI_LLM_FALLBACK_BASE_URL: 'DEEPSEEK_LLM_BASE_URL',
   KAKI_LLM_FALLBACK_API_KEY: 'FEIFEI_DEEPSEEK_API_KEY',
   KAKI_LLM_FALLBACK_MODEL: 'DEEPSEEK_LLM_MODEL',
   KAKI_LLM_FALLBACK_REASONING_CONTROL: 'DEEPSEEK_LLM_REASONING_CONTROL',
-  KAKI_EMBED_BASE_URL: 'SOCLAAS_LLM_BASE_URL',
-  KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY',
-  KAKI_NOTETAKER_LLM_BASE_URL: 'the main provider\'s base URL (SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)',
-  KAKI_NOTETAKER_LLM_API_KEY: 'the main provider\'s key (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY)',
-  KAKI_NOTETAKER_LLM_MODEL: 'SOCLAAS_LLM_SMART_MODEL or DEEPSEEK_LLM_SMART_MODEL',
+  KAKI_EMBED_BASE_URL: 'SOCLAAS_LLM_BASE_URL or OPENAI_BASE_URL',
+  KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY or OPENAI_API_KEY',
+  KAKI_NOTETAKER_LLM_BASE_URL:
+    "the main provider's base URL (OPENAI_BASE_URL, SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)",
+  KAKI_NOTETAKER_LLM_API_KEY:
+    "the main provider's key (SOCLAAS_LLM_API_KEY, FEIFEI_DEEPSEEK_API_KEY or OPENAI_API_KEY)",
+  KAKI_NOTETAKER_LLM_MODEL: 'SOCLAAS_LLM_SMART_MODEL, DEEPSEEK_LLM_SMART_MODEL or OPENAI_LLM_SMART_MODEL',
   KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'KAKI_LLM_SMART_TIMEOUT_MS',
   KAKI_NOTETAKER_LLM_REASONING_CONTROL:
-    'the main provider\'s switch (SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL)',
+    "the main provider's switch (SOCLAAS_LLM_REASONING_CONTROL, DEEPSEEK_LLM_REASONING_CONTROL or OPENAI_LLM_REASONING_CONTROL)",
 };
 
 /** Throw when an old slot setting is still present: it must never be silently ignored. */
@@ -509,13 +526,13 @@ export function rejectOldLlmEnv(env: NodeJS.ProcessEnv = process.env): void {
 
 /** True when the value names an LLM provider. */
 export function isLlmProviderName(value: string): value is LlmProviderName {
-  return value === 'soclaas' || value === 'deepseek';
+  return value === 'soclaas' || value === 'deepseek' || value === 'openai';
 }
 
 function slotFromEnv(
   raw: string | undefined,
   name: string,
-  fallback: LlmProviderName,
+  fallback: LlmProviderName | 'none',
   allowNone: boolean,
 ): LlmProviderName | 'none' {
   const value = raw?.trim().toLowerCase();
@@ -523,17 +540,51 @@ function slotFromEnv(
   if (allowNone && value === 'none') return 'none';
   if (isLlmProviderName(value)) return value;
   throw new Error(
-    `Invalid ${name}: ${raw} (choose ${allowNone ? 'soclaas, deepseek or none' : 'soclaas or deepseek'})`,
+    `Invalid ${name}: ${raw} (choose ${allowNone ? 'soclaas, deepseek, openai or none' : 'soclaas, deepseek or openai'})`,
   );
+}
+
+function hasEnvValue(raw: string | undefined): boolean {
+  return (raw ?? '').trim() !== '';
 }
 
 /** Which provider fills the main and backup slots. */
 export function llmSlotsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): { main: LlmProviderName; backup: LlmProviderName | 'none' } {
+  const hasSoclaas = hasEnvValue(env.SOCLAAS_LLM_API_KEY);
+  const hasOpenAi = hasEnvValue(env.OPENAI_API_KEY);
+  const hasDeepSeek = hasEnvValue(env.FEIFEI_DEEPSEEK_API_KEY);
+
+  let defaultMain: LlmProviderName = 'soclaas';
+  let defaultBackup: LlmProviderName | 'none' = 'deepseek';
+
+  if (hasOpenAi && !hasSoclaas) {
+    defaultMain = 'openai';
+    defaultBackup = hasDeepSeek ? 'deepseek' : 'none';
+  } else if (hasDeepSeek && !hasSoclaas && !hasOpenAi) {
+    defaultMain = 'deepseek';
+    defaultBackup = 'none';
+  } else if (hasSoclaas && !hasDeepSeek) {
+    defaultBackup = hasOpenAi ? 'openai' : 'none';
+  }
+
+  const main = slotFromEnv(env.KAKI_LLM_MAIN, 'KAKI_LLM_MAIN', defaultMain, false) as LlmProviderName;
+  if (hasEnvValue(env.KAKI_LLM_MAIN) && !hasEnvValue(env.KAKI_LLM_BACKUP)) {
+    if (!hasSoclaas && !hasOpenAi && !hasDeepSeek) {
+      defaultBackup = 'deepseek';
+    } else if (main === 'openai') {
+      defaultBackup = hasDeepSeek ? 'deepseek' : hasSoclaas ? 'soclaas' : 'none';
+    } else if (main === 'deepseek') {
+      defaultBackup = hasSoclaas ? 'soclaas' : hasOpenAi ? 'openai' : 'none';
+    } else {
+      defaultBackup = hasDeepSeek ? 'deepseek' : hasOpenAi ? 'openai' : 'none';
+    }
+  }
+
   return {
-    main: slotFromEnv(env.KAKI_LLM_MAIN, 'KAKI_LLM_MAIN', 'soclaas', false) as LlmProviderName,
-    backup: slotFromEnv(env.KAKI_LLM_BACKUP, 'KAKI_LLM_BACKUP', 'deepseek', true),
+    main,
+    backup: slotFromEnv(env.KAKI_LLM_BACKUP, 'KAKI_LLM_BACKUP', defaultBackup, true),
   };
 }
 
@@ -552,21 +603,26 @@ export function providerSettings(
   if (apiKey === undefined || apiKey === '') {
     throw new Error(`kaki llm: ${definition.keyName} is not set (needed by the ${name} provider)`);
   }
+  const defaultSmart =
+    typeof definition.defaultSmartModel === 'function'
+      ? definition.defaultSmartModel(env)
+      : definition.defaultSmartModel;
   return {
     name,
     baseUrl: env[definition.baseEnvName]?.trim() || definition.defaultBaseUrl,
     apiKey,
     model: env[definition.modelEnvName]?.trim() || definition.defaultModel,
-    smartModel: env[definition.smartModelEnvName]?.trim() || definition.defaultSmartModel,
+    smartModel: env[definition.smartModelEnvName]?.trim() || defaultSmart,
     reasoningControl:
-      reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ?? true,
+      reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ??
+      definition.defaultReasoningControl,
   };
 }
 
-/** Every secret the chosen slots and the always-soclaas embeddings need. */
+/** Every secret the chosen main and backup slots need. */
 export function requiredLlmSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
   const slots = llmSlotsFromEnv(env);
-  const names = new Set<string>([LLM_PROVIDERS.soclaas.keyName, LLM_PROVIDERS[slots.main].keyName]);
+  const names = new Set<string>([LLM_PROVIDERS[slots.main].keyName]);
   if (slots.backup !== 'none') names.add(LLM_PROVIDERS[slots.backup].keyName);
   return [...names];
 }

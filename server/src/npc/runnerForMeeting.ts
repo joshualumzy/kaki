@@ -90,7 +90,7 @@ const npcs = scenario.npcs ?? [];
 
 const llm = llmFromEnv();
 if (llm?.stream === undefined && kind === 'practice') {
-  throw new Error('The AI attendees need an LLM: set SOCLAAS_LLM_API_KEY and/or FEIFEI_DEEPSEEK_API_KEY in .env (see .env.example)');
+  throw new Error('The AI attendees need an LLM: set OPENAI_API_KEY, SOCLAAS_LLM_API_KEY, or FEIFEI_DEEPSEEK_API_KEY in .env (see .env.example)');
 }
 const stream = llm?.stream?.bind(llm) ?? (async function* unavailable(): AsyncIterable<string> {
   throw new Error('This meeting has no AI cast, so no spoken line should be asked for');

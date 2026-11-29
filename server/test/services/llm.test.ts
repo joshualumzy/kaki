@@ -5,7 +5,10 @@ import {
   createOpenAiLlm,
   LlmError,
   llmFromEnv,
+  llmSlotsFromEnv,
   parseJsonReply,
+  providerSettings,
+  requiredLlmSecrets,
   serverSentData,
   smartLlmFromEnv,
   withFallback,
@@ -1098,5 +1101,83 @@ describe('fallback cooldown', () => {
       vi.unstubAllGlobals();
       warn.mockRestore();
     }
+  });
+});
+
+describe('single-key BYOK and smart slot defaults', () => {
+  it('starts cleanly with only OPENAI_API_KEY and uses sensible OpenAI-compatible defaults', async () => {
+    const env = { OPENAI_API_KEY: 'sk-openai' };
+
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'openai', backup: 'none' });
+    expect(requiredLlmSecrets(env)).toEqual(['OPENAI_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'openai', backup: 'none' });
+    expect(providerSettings('openai', env)).toEqual({
+      name: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      model: 'gpt-4o-mini',
+      smartModel: 'gpt-4o',
+      reasoningControl: false,
+    });
+
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', async (url: unknown, init: { body: string }) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+    try {
+      await llmFromEnv(env)!.complete([], { json: true });
+      await smartLlmFromEnv(env)!.complete([], { json: true });
+      await smartLlmFromEnv({ ...env, OPENAI_LLM_MODEL: 'llama-3.3-70b' })!.complete([], { json: true });
+      await smartLlmFromEnv({
+        ...env,
+        OPENAI_LLM_MODEL: 'llama-3.3-70b',
+        OPENAI_LLM_SMART_MODEL: 'deepseek-r1',
+        OPENAI_LLM_REASONING_CONTROL: '1',
+      })!.complete([], { json: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(requests[0]!.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests[0]!.body.model).toBe('gpt-4o-mini');
+    expect('reasoning_effort' in requests[0]!.body).toBe(false);
+    expect(requests[1]!.body.model).toBe('gpt-4o');
+    expect('reasoning_effort' in requests[1]!.body).toBe(false);
+    // Custom OPENAI_LLM_MODEL becomes the smart model default when OPENAI_LLM_SMART_MODEL is unset.
+    expect(requests[2]!.body.model).toBe('llama-3.3-70b');
+    expect(requests[3]!.body.model).toBe('deepseek-r1');
+    expect(requests[3]!.body.reasoning_effort).toBe('none');
+  });
+
+  it('pairs OPENAI_API_KEY with FEIFEI_DEEPSEEK_API_KEY as backup when SOCLAAS_LLM_API_KEY is absent', () => {
+    const env = { OPENAI_API_KEY: 'sk-openai', FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' };
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'openai', backup: 'deepseek' });
+    expect(requiredLlmSecrets(env)).toEqual(['OPENAI_API_KEY', 'FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'openai', backup: 'deepseek' });
+  });
+
+  it('starts cleanly with only FEIFEI_DEEPSEEK_API_KEY and does not demand SOCLAAS_LLM_API_KEY', () => {
+    const env = { FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' };
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'deepseek', backup: 'none' });
+    expect(requiredLlmSecrets(env)).toEqual(['FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'deepseek', backup: 'none' });
+    expect(llmFromEnv(env)).toBeDefined();
+    expect(smartLlmFromEnv(env)).toBeDefined();
+  });
+
+  it('starts cleanly with only SOCLAAS_LLM_API_KEY and preserves Infisical dual-key soclaas + deepseek slots', () => {
+    expect(assertLlmEnv({ SOCLAAS_LLM_API_KEY: 'sk-soclaas' })).toEqual({
+      main: 'soclaas',
+      backup: 'none',
+    });
+
+    const infisicalEnv = {
+      SOCLAAS_LLM_API_KEY: 'sk-soclaas',
+      FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek',
+    };
+    expect(llmSlotsFromEnv(infisicalEnv)).toEqual({ main: 'soclaas', backup: 'deepseek' });
+    expect(requiredLlmSecrets(infisicalEnv)).toEqual(['SOCLAAS_LLM_API_KEY', 'FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(infisicalEnv)).toEqual({ main: 'soclaas', backup: 'deepseek' });
   });
 });
