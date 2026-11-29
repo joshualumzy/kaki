@@ -79,6 +79,43 @@ describe('workspace tool source', () => {
       repo: 'pos',
     });
     expect(tools.mattermost).toBeUndefined();
+    expect(tools.mcp).toBeUndefined();
+  });
+
+  it('decrypts a real workspace MCP tool with or without an optional Bearer token', async () => {
+    const store = createMemoryWorkspaceToolStore();
+    const secretKey = key();
+    await store.save({
+      workspaceId: 'workspace-with-token',
+      kind: 'mcp',
+      settings: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+      ...encryptSecret('lin-bearer-token', secretKey),
+      connectedBy: 'user-1',
+      connectedAt: new Date(),
+      lastOkAt: null,
+    });
+    await store.save({
+      workspaceId: 'workspace-no-token',
+      kind: 'mcp',
+      settings: { name: 'local-mcp', url: 'http://127.0.0.1:4100/mcp' },
+      ...encryptSecret('', secretKey),
+      connectedBy: 'user-1',
+      connectedAt: new Date(),
+      lastOkAt: null,
+    });
+
+    const source = createWorkspaceToolSource(store, {
+      KAKI_SECRET_KEY: secretKey.toString('base64'),
+    });
+    expect((await source.toolsFor('workspace-with-token')).mcp).toEqual({
+      name: 'linear',
+      url: 'https://mcp.linear.app/mcp',
+      token: 'lin-bearer-token',
+    });
+    expect((await source.toolsFor('workspace-no-token')).mcp).toEqual({
+      name: 'local-mcp',
+      url: 'http://127.0.0.1:4100/mcp',
+    });
   });
 
   it('builds email and calendar credentials from their saved fields, not their URLs', () => {

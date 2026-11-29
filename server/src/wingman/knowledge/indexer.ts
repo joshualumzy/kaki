@@ -863,8 +863,8 @@ export interface IndexWorkspaceSourceOptions {
 /** Refresh one connected tool's records for one workspace. */
 export async function indexWorkspaceSource(options: IndexWorkspaceSourceOptions): Promise<IndexSummary> {
   const log = options.log ?? ((message: string) => console.log(message));
-  if (options.kind === 'calendar') {
-    log(`  calendar: no searchable records`);
+  if (options.kind === 'calendar' || options.kind === 'mcp') {
+    log(`  ${options.kind}: no searchable records`);
     return { chunks: 0, sources: {} };
   }
   const source = knowledgeSourceFor(options.kind) as KnowledgeSource;

@@ -162,10 +162,11 @@ describe('workspaces API', () => {
       meetings: [],
       counts: { meetings: 0, todos: 0, records: 0 },
     });
-    expect(body.tools).toHaveLength(5);
+    expect(body.tools).toHaveLength(6);
     expect(body.tools.map((tool) => tool.kind).sort()).toEqual(
-      ['calendar', 'email', 'gitea', 'mattermost', 'wiki'],
+      ['calendar', 'email', 'gitea', 'mattermost', 'mcp', 'wiki'],
     );
+    expect(body.tools.find((tool) => tool.kind === 'mcp')).toMatchObject({ connected: false });
     expect(body.tools.find((tool) => tool.kind === 'email')).toMatchObject({
       connected: true,
       settings: {},

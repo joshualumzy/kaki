@@ -43,6 +43,15 @@ describe('artifactLinkText', () => {
     expect(artifactLinkText(task({ actionKind: 'wiki_page' }))).toBe('Open live in Wiki ↗');
     expect(artifactLinkText(task({ actionKind: 'email' }))).toBe('Open live in Mailpit ↗');
     expect(artifactLinkText(task({ actionKind: 'calendar_event' }))).toBe('Open live in Calendar ↗');
+    expect(
+      artifactLinkText(
+        task({
+          actionKind: 'mcp_tool',
+          mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear' },
+        }),
+      ),
+    ).toBe('Open live in Linear ↗');
+    expect(artifactLinkText(task({ actionKind: 'mcp_tool' }))).toBe('Open live in MCP ↗');
   });
 
   it('falls back to a generic artifact label', () => {

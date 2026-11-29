@@ -1054,6 +1054,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         wiki: builtIn?.wiki !== undefined,
         email: builtIn?.email !== undefined,
         calendar: builtIn?.calendar !== undefined,
+        mcp: builtIn?.mcp !== undefined,
       };
       sendJson(response, 200, {
         id: SAMPLE_WORKSPACE.id,

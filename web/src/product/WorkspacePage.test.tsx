@@ -866,4 +866,76 @@ describe('WorkspacePage', () => {
     );
     alert.mockRestore();
   });
+
+  it('lets a workspace admin connect, test, save, and disconnect an MCP server with an optional Bearer token', async () => {
+    const fetchMock = installFetch({
+      'GET /api/workspaces': () => reply(workspaces),
+      'GET /api/workspaces/ws-1': () =>
+        reply({
+          id: 'ws-1',
+          name: 'Team workspace',
+          kind: 'team',
+          readOnly: false,
+          people: [{ id: 'user-1', name: 'Ada Lovelace', role: 'admin' }],
+          tools: [{ kind: 'mcp', connected: false, hasSecret: false, settings: {}, lastOkAt: null }],
+          meetings: [],
+          counts: { meetings: 0, todos: 0, records: 0 },
+        }),
+      'GET /api/workspaces/ws-1/invite': () =>
+        reply({
+          token: 'invite-token',
+          path: '/join-workspace/invite-token',
+          workspace: { id: 'ws-1', name: 'Team workspace' },
+        }),
+      'POST /api/workspaces/ws-1/tools/mcp/test': () =>
+        reply({
+          ok: true,
+          message: 'Connected to linear (2 tools: search_issues, create_issue).',
+        }),
+      'PUT /api/workspaces/ws-1/tools/mcp': () =>
+        reply({
+          kind: 'mcp',
+          connected: true,
+          hasSecret: false,
+          settings: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+          lastOkAt: '2026-11-29T00:00:00.000Z',
+        }),
+      'DELETE /api/workspaces/ws-1/tools/mcp': () => reply({ ok: true }),
+    });
+    renderPage('ws-1');
+
+    const toolsSection = await screen.findByRole('region', { name: 'Tools' });
+    const mcpRow = within(toolsSection).getByText('MCP server').closest('li');
+    expect(mcpRow).toBeTruthy();
+
+    fireEvent.click(within(mcpRow!).getByRole('button', { name: 'Connect' }));
+    fireEvent.change(within(mcpRow!).getByLabelText('Server name'), {
+      target: { value: 'linear' },
+    });
+    fireEvent.change(within(mcpRow!).getByLabelText('Server URL'), {
+      target: { value: 'https://mcp.linear.app/mcp' },
+    });
+    expect(within(mcpRow!).getByLabelText('Bearer token (optional)')).toBeTruthy();
+
+    fireEvent.click(within(mcpRow!).getByRole('button', { name: 'Test' }));
+    expect(
+      await within(mcpRow!).findByText(
+        'Connected to linear (2 tools: search_issues, create_issue).',
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(within(mcpRow!).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(mcpRow!).getByText('Connected')).toBeTruthy());
+
+    const putCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url) === '/api/workspaces/ws-1/tools/mcp' && init?.method === 'PUT',
+    );
+    expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
+      settings: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+      token: '',
+    });
+
+    fireEvent.click(within(mcpRow!).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(within(mcpRow!).getByText('Not connected')).toBeTruthy());
+  });
 });

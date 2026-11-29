@@ -83,6 +83,15 @@ const TOOLS: ToolSpec[] = [
       { name: 'calendar', label: 'Calendar', optional: true },
     ],
   },
+  {
+    kind: 'mcp',
+    label: 'MCP server',
+    tokenLabel: 'Bearer token',
+    fields: [
+      { name: 'name', label: 'Server name', placeholder: 'linear' },
+      { name: 'url', label: 'Server URL', placeholder: 'https://mcp.example.com/mcp' },
+    ],
+  },
 ];
 
 type FormState = Record<string, string>;

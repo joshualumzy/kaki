@@ -1,5 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
+import { Server as McpSdkServer } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, type KakiApp } from '../../src/app';
 import { createAuth } from '../../src/auth/module';
@@ -11,6 +14,7 @@ import { decryptSecret, parseSecretKey, SECRET_KEY_MISSING_MESSAGE } from '../..
 import {
   createMemoryWorkspaceToolStore,
   encryptToolToken,
+  type WorkspaceToolKind,
   type WorkspaceToolStore,
 } from '../../src/workspace/tools';
 import { testScenario } from '../fixtures/scenario';
@@ -58,7 +62,7 @@ async function buildApp(
   workspaceTools: WorkspaceToolStore,
   indexWorkspaceTool: (input: {
     workspaceId: string;
-    kind: 'mattermost' | 'gitea' | 'wiki' | 'email' | 'calendar';
+    kind: WorkspaceToolKind;
   }) => Promise<void> = async () => undefined,
 ): Promise<{ base: string; workspaceTools: WorkspaceToolStore }> {
   const auth = createAuth({ store});
@@ -180,7 +184,7 @@ async function createTeam(base: string, cookie: string): Promise<string> {
 }
 
 describe('workspace tools API', () => {
-  it('lists five disconnected tools, tests, saves without returning the secret, and deletes', async () => {
+  it('lists six disconnected tools, tests, saves without returning the secret, and deletes', async () => {
     process.env.KAKI_SECRET_KEY = newKey();
     const store = createMemoryAuthStore();
     const workspaceTools = createMemoryWorkspaceToolStore();
@@ -198,6 +202,7 @@ describe('workspace tools API', () => {
       'wiki',
       'email',
       'calendar',
+      'mcp',
     ]);
     expect(statuses.every((status) => !status.connected)).toBe(true);
 
@@ -542,5 +547,119 @@ describe('workspace tools API', () => {
       'this tool was saved with another key; reconnect it',
     );
     expect(JSON.stringify(body)).not.toContain('bot-token');
+  });
+
+  it('connects, tests, and disconnects a remote HTTP MCP server with or without a Bearer token, and enforces RCE + SSRF guards', async () => {
+    process.env.KAKI_SECRET_KEY = newKey();
+    vi.stubEnv('KAKI_AUTH', 'local');
+    const store = createMemoryAuthStore();
+    const workspaceTools = createMemoryWorkspaceToolStore();
+    const { base } = await buildApp(store, workspaceTools);
+    const ada = await signInAs(store, 'Ada');
+    const workspaceId = await createTeam(base, ada.cookie);
+
+    const authSeen: string[] = [];
+    const mcpHttp = createServer(async (req, res) => {
+      authSeen.push(String(req.headers.authorization ?? ''));
+      const mcpServer = new McpSdkServer(
+        { name: 'linear-mcp', version: '1.0.0' },
+        { capabilities: { tools: {} } },
+      );
+      mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [
+          {
+            name: 'search_issues',
+            description: 'Search issues',
+            inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+          },
+          {
+            name: 'create_issue',
+            description: 'Create issue',
+            inputSchema: { type: 'object', properties: { title: { type: 'string' } } },
+          },
+        ],
+      }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      res.on('close', () => {
+        void transport.close();
+        void mcpServer.close();
+      });
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    const mcpUrl = `${await listen(mcpHttp)}/mcp`;
+
+    // Reject stdio command fields over HTTP (zero RCE vector)
+    const stdioAttempt = await request(base, `/api/workspaces/${workspaceId}/tools/mcp`, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: {
+        settings: { name: 'evil', url: mcpUrl, command: 'sh', args: ['-c', 'whoami'] },
+      },
+    });
+    expect(stdioAttempt.status).toBe(400);
+    expect(await stdioAttempt.text()).toMatch(/stdio/i);
+
+    // Test with optional Bearer token omitted
+    const unauthTest = await request(base, `/api/workspaces/${workspaceId}/tools/mcp/test`, {
+      method: 'POST',
+      cookie: ada.cookie,
+      body: { settings: { name: 'linear', url: mcpUrl } },
+    });
+    expect(unauthTest.status).toBe(200);
+    expect(await unauthTest.json()).toEqual({
+      ok: true,
+      message: 'Connected to linear (2 tools: search_issues, create_issue).',
+    });
+
+    // Save with Bearer token encrypted via KAKI_SECRET_KEY
+    const saved = await request(base, `/api/workspaces/${workspaceId}/tools/mcp`, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: {
+        settings: { name: 'linear', url: mcpUrl },
+        token: 'mcp-secret-bearer',
+      },
+    });
+    expect(saved.status).toBe(200);
+    const savedText = await saved.text();
+    expect(savedText).not.toContain('mcp-secret-bearer');
+    expect(JSON.parse(savedText)).toMatchObject({
+      kind: 'mcp',
+      connected: true,
+      hasSecret: true,
+      settings: { name: 'linear', url: mcpUrl },
+    });
+    expect(authSeen).toContain('Bearer mcp-secret-bearer');
+
+    const record = await workspaceTools.get(workspaceId, 'mcp');
+    expect(record).toBeDefined();
+    expect(decryptSecret(record!, parseSecretKey(process.env.KAKI_SECRET_KEY))).toBe(
+      'mcp-secret-bearer',
+    );
+
+    // SSRF guard when KAKI_AUTH=1 blocks metadata, loopback, and RFC 1918 addresses
+    vi.stubEnv('KAKI_AUTH', '1');
+    for (const internalUrl of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://127.0.0.1:4100/mcp',
+      'http://10.0.0.5:4100/mcp',
+      'http://[::1]:4100/mcp',
+    ]) {
+      const blocked = await request(base, `/api/workspaces/${workspaceId}/tools/mcp/test`, {
+        method: 'POST',
+        cookie: ada.cookie,
+        body: { settings: { name: 'ssrf', url: internalUrl } },
+      });
+      expect(blocked.status, internalUrl).toBe(400);
+    }
+
+    // Disconnect
+    const deleted = await request(base, `/api/workspaces/${workspaceId}/tools/mcp`, {
+      method: 'DELETE',
+      cookie: ada.cookie,
+    });
+    expect(deleted.status).toBe(200);
+    expect(await workspaceTools.get(workspaceId, 'mcp')).toBeUndefined();
   });
 });

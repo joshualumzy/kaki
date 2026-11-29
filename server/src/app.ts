@@ -270,6 +270,7 @@ function connectedIndexKinds(tools: WorkspaceTools): WorkspaceToolKind[] {
       case 'email':
         return tools.email !== undefined;
       case 'calendar':
+      case 'mcp':
         return false;
     }
   });
