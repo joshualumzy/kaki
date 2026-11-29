@@ -3,7 +3,7 @@ import {
   accessProblem,
   bearerToken,
   crossSiteProblem,
-  isLoopbackAddress,
+  isDirectLoopbackRequest,
   matchRoute,
   tokenMatches,
   type Principal,
@@ -104,13 +104,14 @@ export async function handleRoutedRequest(
       context.onActivity?.();
     }
     if (countsAsAction(method, match.route, principal)) context.idle.recordAction();
+    const directLoopback = isDirectLoopbackRequest(request);
     const denied = accessProblem(match.route, principal, {
       authEnabled: context.auth !== undefined,
       localAuth: context.auth?.mode === 'local',
       devRoutes: context.devRoutes,
       serviceTokenConfigured: context.serviceToken !== undefined && context.serviceToken !== '',
-      loopback: isLoopbackAddress(request.socket.remoteAddress),
-      proxied: request.headers['x-forwarded-for'] !== undefined,
+      loopback: directLoopback,
+      proxied: !directLoopback && request.headers['x-forwarded-for'] !== undefined,
       rawPath: request.url ?? '',
     });
     if (denied !== undefined) {

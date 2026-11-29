@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { isIPv4 } from 'node:net';
 
 /**
  * The one access vocabulary shared by HTTP routes and WebSocket audiences. Every route names one
@@ -349,12 +350,32 @@ export function clientAddress(
   return peer ?? 'unknown';
 }
 
-const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]', '::ffff:127.0.0.1']);
-
-/** Whether a bind address is this machine only. */
+/** Whether a host or IP literal names this machine only. */
 function isLoopbackHost(host: string): boolean {
-  const value = host.trim().toLowerCase();
-  return LOOPBACK_HOSTS.has(value) || value.startsWith('127.') || value.startsWith('::ffff:127.');
+  const raw = host.trim().toLowerCase();
+  const value = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  if (value === 'localhost' || value === '::1') return true;
+  if (value.startsWith('127.')) return isIPv4(value);
+  if (value.startsWith('::ffff:127.')) return isIPv4(value.slice('::ffff:'.length));
+  return false;
+}
+
+/** Extract the hostname from an HTTP `Host` header (`host` or `host:port`), or undefined when malformed. */
+function parseHostHeaderHostname(raw: string): string | undefined {
+  const value = raw.trim();
+  if (value === '' || /[\s/@\\?#]/.test(value)) return undefined;
+  if (value.startsWith('[')) {
+    const close = value.indexOf(']');
+    if (close === -1) return undefined;
+    const rest = value.slice(close + 1);
+    if (rest !== '' && !/^:\d+$/.test(rest)) return undefined;
+    return value.slice(0, close + 1).toLowerCase();
+  }
+  const colon = value.indexOf(':');
+  if (colon === -1) return value.toLowerCase();
+  const port = value.slice(colon + 1);
+  if (!/^\d+$/.test(port)) return undefined;
+  return value.slice(0, colon).toLowerCase();
 }
 
 /** Whether a socket's remote address is this machine. */
@@ -363,11 +384,39 @@ export function isLoopbackAddress(address: string | undefined): boolean {
 }
 
 /**
- * Whether an HTTP or WebSocket request arrived directly from this machine without a non-loopback
- * forwarded hop. Used for local-owner sign-in and tokenless local runner sockets.
+ * Whether an HTTP or WebSocket request arrived from this machine with a loopback `Host` header and
+ * without a non-loopback forwarded hop. Used for local-owner sign-in, dev routes, and tokenless
+ * local runner sockets.
  */
 export function isDirectLoopbackRequest(request: IncomingMessage): boolean {
   if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
+
+  const hostHeader = request.headers.host;
+  if (hostHeader !== undefined) {
+    if (Array.isArray(hostHeader) && hostHeader.length !== 1) return false;
+    const rawHost = Array.isArray(hostHeader) ? (hostHeader[0] ?? '') : hostHeader;
+    const hostname = parseHostHeaderHostname(rawHost);
+    if (hostname === undefined || !isLoopbackHost(hostname)) return false;
+  }
+
+  const forwardedHost = request.headers['x-forwarded-host'];
+  if (forwardedHost !== undefined) {
+    const rawForwardedHost = Array.isArray(forwardedHost) ? forwardedHost.join(',') : forwardedHost;
+    const hostHops = rawForwardedHost
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
+    if (
+      hostHops.length === 0 ||
+      !hostHops.every((hop) => {
+        const hostname = parseHostHeaderHostname(hop);
+        return hostname !== undefined && isLoopbackHost(hostname);
+      })
+    ) {
+      return false;
+    }
+  }
+
   const forwarded = request.headers['x-forwarded-for'];
   if (forwarded === undefined) return true;
   const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;

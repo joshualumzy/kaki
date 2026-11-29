@@ -1,6 +1,7 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import viteConfig from '../../../web/vite.config';
 import { createApp, type KakiApp } from '../../src/app';
 import {
   createAuthFromEnv,
@@ -8,6 +9,7 @@ import {
   resolveAuthMode,
   type Auth,
 } from '../../src/auth/module';
+import { isDirectLoopbackRequest } from '../../src/http/access';
 import { createRunnerClient } from '../../src/npc/runnerClient';
 import { testScenario } from '../fixtures/scenario';
 import { meetingPath, openRealMeeting, portOf, waitFor } from '../helpers';
@@ -25,9 +27,9 @@ function cookiePair(response: Response, name = 'kaki_session'): string | undefin
 
 function openSocket(
   url: string,
-  options: { cookie?: string; origin?: string } = {},
+  options: { cookie?: string; origin?: string; headers?: Record<string, string> } = {},
 ): Promise<{ ok: true; ws: WebSocket; messages: unknown[] } | { ok: false; status: number }> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...options.headers };
   if (options.cookie !== undefined) headers.cookie = options.cookie;
   if (options.origin !== undefined) headers.origin = options.origin;
   const ws = new WebSocket(url, Object.keys(headers).length === 0 ? undefined : { headers });
@@ -301,5 +303,248 @@ describe('local single-user loopback auth (KAKI_AUTH=local)', () => {
       kind: 'user',
       user: { id: ownerUser.id, email: LOCAL_OWNER_EMAIL },
     });
+  });
+
+  it('sets xfwd on Vite proxies and enforces loopback Host and X-Forwarded-For across auth, runner, service, and dev routes', async () => {
+    const proxy = viteConfig.server?.proxy ?? {};
+    expect(proxy['/api']).toMatchObject({ xfwd: true });
+    expect(proxy['/health']).toMatchObject({ xfwd: true });
+    expect(proxy['/ws']).toMatchObject({ xfwd: true });
+
+    const mockReq = (
+      remoteAddress: string,
+      headers: Record<string, string | string[] | undefined>,
+    ): IncomingMessage =>
+      ({
+        socket: { remoteAddress },
+        headers,
+      }) as unknown as IncomingMessage;
+
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: 'localhost:3001' }))).toBe(true);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: '127.0.0.1:5173', 'x-forwarded-for': '127.0.0.1' }))).toBe(true);
+    expect(isDirectLoopbackRequest(mockReq('::1', { host: '[::1]:5173', 'x-forwarded-for': '::1', 'x-forwarded-host': '[::1]:5173' }))).toBe(true);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: 'attacker.example:3001' }))).toBe(false);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: '127.0.0.1.nip.io:3001' }))).toBe(false);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: '192.168.1.25:5173' }))).toBe(false);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: 'attacker.example@localhost:3001' }))).toBe(false);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: 'localhost:5173', 'x-forwarded-for': '127.0.0.1, 192.168.1.25' }))).toBe(false);
+    expect(isDirectLoopbackRequest(mockReq('127.0.0.1', { host: 'localhost:3001', 'x-forwarded-host': '192.168.1.25:5173' }))).toBe(false);
+
+    const auth = await createAuthFromEnv({ env: { KAKI_AUTH: 'local' } });
+    auths.push(auth);
+    const app = await createApp({
+      scenario: testScenario,
+      speechRecognition: 'browser',
+      auth,
+      devRoutes: true,
+      serviceToken: '',
+      roomRoster: async () => [],
+    });
+    apps.push(app);
+    const port = portOf(app);
+
+    const sendRawHttp = (options: {
+      method: string;
+      path: string;
+      headers: Record<string, string>;
+      body?: string;
+    }): Promise<{ status: number; setCookie: string | string[] | undefined; body: string }> =>
+      new Promise((resolve, reject) => {
+        const req = httpRequest(
+          {
+            hostname: '127.0.0.1',
+            port,
+            method: options.method,
+            path: options.path,
+            headers: options.headers,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+            res.on('end', () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                setCookie: res.headers['set-cookie'],
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          },
+        );
+        req.on('error', reject);
+        if (options.body !== undefined) req.write(options.body);
+        req.end();
+      });
+
+    // Local Vite :5173 hop (127.0.0.1 / ::1) passes for local sign-in, dev routes, service routes, and WS.
+    const localProxiedSignIn = await sendRawHttp({
+      method: 'POST',
+      path: '/api/auth/local',
+      headers: {
+        host: 'localhost:5173',
+        origin: 'http://localhost:5173',
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-for': '::1',
+        'x-forwarded-host': 'localhost:5173',
+      },
+    });
+    expect(localProxiedSignIn.status).toBe(200);
+    const ownerUser = (JSON.parse(localProxiedSignIn.body) as { user: { id: string } }).user;
+    const meeting = await openRealMeeting(app, {
+      ownerUserId: ownerUser.id,
+      title: 'Proxy & DNS rebinding check',
+    });
+
+    const localProxiedDev = await sendRawHttp({
+      method: 'POST',
+      path: meetingPath(meeting, '/dev/meeting-memory'),
+      headers: {
+        host: 'localhost:5173',
+        origin: 'http://localhost:5173',
+        'sec-fetch-site': 'same-origin',
+        'x-forwarded-for': '127.0.0.1',
+        'content-type': 'application/json',
+      },
+      body: '[]',
+    });
+    expect(localProxiedDev.status).toBe(200);
+
+    const localProxiedService = await sendRawHttp({
+      method: 'GET',
+      path: meetingPath(meeting, '/api/scenario/full'),
+      headers: {
+        host: '127.0.0.1:5173',
+        'x-forwarded-for': '127.0.0.1',
+      },
+    });
+    expect(localProxiedService.status).toBe(200);
+
+    const localProxiedWs = await openSocket(`ws://127.0.0.1:${port}/ws?audience=service-control`, {
+      headers: {
+        Host: 'localhost:5173',
+        'X-Forwarded-For': '127.0.0.1',
+      },
+    });
+    expect(localProxiedWs.ok).toBe(true);
+    if (localProxiedWs.ok) sockets.push(localProxiedWs.ws);
+
+    // LAN peer proxied through Vite (0.0.0.0:5173) is refused everywhere, even with same-origin fetch metadata.
+    const lanHeaders = {
+      host: '192.168.1.25:5173',
+      origin: 'http://192.168.1.25:5173',
+      'sec-fetch-site': 'same-origin',
+      'x-forwarded-for': '192.168.1.25',
+      'x-forwarded-host': '192.168.1.25:5173',
+    };
+    const lanSignIn = await sendRawHttp({
+      method: 'POST',
+      path: '/api/auth/local',
+      headers: lanHeaders,
+    });
+    expect(lanSignIn.status).toBe(403);
+    expect(lanSignIn.setCookie).toBeUndefined();
+
+    const lanStart = await sendRawHttp({
+      method: 'GET',
+      path: '/api/auth/local/start?next=%2Fnew',
+      headers: lanHeaders,
+    });
+    expect(lanStart.status).toBe(403);
+    expect(lanStart.setCookie).toBeUndefined();
+
+    const lanDev = await sendRawHttp({
+      method: 'POST',
+      path: meetingPath(meeting, '/dev/meeting-memory'),
+      headers: { ...lanHeaders, 'content-type': 'application/json' },
+      body: '[]',
+    });
+    expect(lanDev.status).toBe(404);
+
+    const lanServiceHttp = await sendRawHttp({
+      method: 'GET',
+      path: meetingPath(meeting, '/api/scenario/full'),
+      headers: lanHeaders,
+    });
+    expect(lanServiceHttp.status).toBe(401);
+
+    const lanControlWs = await openSocket(`ws://127.0.0.1:${port}/ws?audience=service-control`, {
+      headers: {
+        Host: '192.168.1.25:5173',
+        Origin: 'http://192.168.1.25:5173',
+        'Sec-Fetch-Site': 'same-origin',
+        'X-Forwarded-For': '192.168.1.25',
+      },
+    });
+    expect(lanControlWs).toEqual({ ok: false, status: 401 });
+
+    const lanServiceWs = await openSocket(
+      `ws://127.0.0.1:${port}/ws?meeting=${encodeURIComponent(meeting.id)}&audience=service`,
+      {
+        headers: {
+          Host: '192.168.1.25:5173',
+          Origin: 'http://192.168.1.25:5173',
+          'Sec-Fetch-Site': 'same-origin',
+          'X-Forwarded-For': '192.168.1.25',
+        },
+      },
+    );
+    expect(lanServiceWs).toEqual({ ok: false, status: 401 });
+
+    // DNS rebinding directly against loopback socket (no X-Forwarded-For, non-loopback Host) is also refused everywhere.
+    const rebindHost = `attacker.example:${port}`;
+    const rebindHeaders = {
+      host: rebindHost,
+      origin: `http://${rebindHost}`,
+      'sec-fetch-site': 'same-origin',
+    };
+    const rebindSignIn = await sendRawHttp({
+      method: 'POST',
+      path: '/api/auth/local',
+      headers: rebindHeaders,
+    });
+    expect(rebindSignIn.status).toBe(403);
+    expect(rebindSignIn.setCookie).toBeUndefined();
+
+    const rebindDev = await sendRawHttp({
+      method: 'POST',
+      path: meetingPath(meeting, '/dev/meeting-memory'),
+      headers: { ...rebindHeaders, 'content-type': 'application/json' },
+      body: '[]',
+    });
+    expect(rebindDev.status).toBe(404);
+
+    const rebindServiceHttp = await sendRawHttp({
+      method: 'GET',
+      path: meetingPath(meeting, '/api/scenario/full'),
+      headers: rebindHeaders,
+    });
+    expect(rebindServiceHttp.status).toBe(401);
+
+    const rebindIdle = await sendRawHttp({
+      method: 'GET',
+      path: '/api/idle',
+      headers: rebindHeaders,
+    });
+    expect(rebindIdle.status).toBe(404);
+
+    const rebindControlWs = await openSocket(`ws://127.0.0.1:${port}/ws?audience=service-control`, {
+      headers: {
+        Host: rebindHost,
+        Origin: `http://${rebindHost}`,
+        'Sec-Fetch-Site': 'same-origin',
+      },
+    });
+    expect(rebindControlWs).toEqual({ ok: false, status: 401 });
+
+    const rebindServiceWs = await openSocket(
+      `ws://127.0.0.1:${port}/ws?meeting=${encodeURIComponent(meeting.id)}&audience=service`,
+      {
+        headers: {
+          Host: rebindHost,
+          Origin: `http://${rebindHost}`,
+          'Sec-Fetch-Site': 'same-origin',
+        },
+      },
+    );
+    expect(rebindServiceWs).toEqual({ ok: false, status: 401 });
   });
 });
