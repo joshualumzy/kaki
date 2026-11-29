@@ -1,4 +1,6 @@
-kaki.southeastasia.cloudapp.azure.com {
+# Set KAKI_DOMAIN (for example kaki.example.com) and optional KAKI_APP_DIR (default /opt/kaki)
+# in Caddy's systemd environment before starting Caddy.
+{$KAKI_DOMAIN} {
     handle /api/* {
         reverse_proxy 127.0.0.1:3001
     }
@@ -12,12 +14,12 @@ kaki.southeastasia.cloudapp.azure.com {
         reverse_proxy 127.0.0.1:7880
     }
     handle {
-        root * /home/azureuser/app/web/dist
+        root * {$KAKI_APP_DIR:/opt/kaki}/web/dist
         try_files {path} /index.html
         file_server
     }
 }
 
-kaki.southeastasia.cloudapp.azure.com:8443 {
+{$KAKI_DOMAIN}:8443 {
     reverse_proxy 127.0.0.1:8083
 }

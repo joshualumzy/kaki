@@ -15,7 +15,7 @@ npm start
 
 Open http://localhost:5173/practice in Chrome or Edge. `npm stop` stops the server, web app and AI runner; `npm stop -- --stack` also stops Docker. To run the pieces separately, use `npm run stack:up`, `npm run dev` and `npm run npc`.
 
-Each visitor gets their own practice room: a refresh or a second tab returns to the same one. When the practice limit is reached, the page shows a plain message with Retry. On the Azure VM, Kaki runs as systemd services (`deploy/systemd/`) instead of `npm start`.
+Each visitor gets their own practice room: a refresh or a second tab returns to the same one. When the practice limit is reached, the page shows a plain message with Retry. On a self-hosted server, Kaki runs as systemd services (`deploy/systemd/`) instead of `npm start`.
 
 ### A visit, start to finish
 

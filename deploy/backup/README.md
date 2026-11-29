@@ -2,7 +2,7 @@
 
 Kaki's Postgres runs in the compose stack (`docker/docker-compose.yml`). This unit runs `pg_dump`
 inside that Postgres container every night, compresses the dump and keeps the last 7 days of dumps. It reads
-the database user and name from the same `POSTGRES_URL` the server loads from `~/app/.env`, so no
+the database user and name from the same `POSTGRES_URL` the server loads from `/opt/kaki/.env`, so no
 database password is written into this repository or into the script.
 
 Dumps go to `/var/backups/kaki` by default. The directory is root-only (`0700`), each dump is
@@ -10,15 +10,15 @@ root-only (`0600`), and old dumps are removed only after a new dump has been wri
 failed or empty dump exits non-zero, leaves the previous backups alone and prints the reason to
 `journalctl`.
 
-## Install on the VM
+## Install on the server
 
-Run these from the repository copy at `~/app`, together with the other deploy steps in
+Run these from the repository copy at `/opt/kaki`, together with the other deploy steps in
 [`../systemd/README.md`](../systemd/README.md):
 
 ```bash
-sudo cp ~/app/deploy/backup/kaki-backup.sh /usr/local/bin/kaki-backup.sh
+sudo cp /opt/kaki/deploy/backup/kaki-backup.sh /usr/local/bin/kaki-backup.sh
 sudo chmod 755 /usr/local/bin/kaki-backup.sh
-sudo cp ~/app/deploy/backup/kaki-backup.service ~/app/deploy/backup/kaki-backup.timer /etc/systemd/system/
+sudo cp /opt/kaki/deploy/backup/kaki-backup.service /opt/kaki/deploy/backup/kaki-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now kaki-backup.timer
 ```
@@ -32,16 +32,16 @@ sudo ls -l /var/backups/kaki
 ```
 
 The timer runs at 02:30 with up to five minutes of jitter. `Persistent=true` runs a missed backup on
-the next boot, because the idle check may have switched the VM off overnight.
+the next boot if the server was offline overnight.
 
 ## Settings
 
-The defaults match the VM. To change one, put it in `/etc/kaki-backup.env`, one `KEY=value` per line:
+The defaults assume Kaki is installed in `/opt/kaki`. To change one, put it in `/etc/kaki-backup.env`, one `KEY=value` per line:
 
 ```bash
-KAKI_APP_DIR=/home/azureuser/app
-KAKI_ENV_FILE=/home/azureuser/app/.env
-KAKI_COMPOSE_FILE=/home/azureuser/app/docker/docker-compose.yml
+KAKI_APP_DIR=/opt/kaki
+KAKI_ENV_FILE=/opt/kaki/.env
+KAKI_COMPOSE_FILE=/opt/kaki/docker/docker-compose.yml
 KAKI_BACKUP_DIR=/var/backups/kaki
 KAKI_BACKUP_KEEP_DAYS=7
 ```
@@ -57,9 +57,9 @@ Restoring replaces the live database, so stop the two Kaki services first. Run t
 ```bash
 systemctl stop kaki-server kaki-npc
 
-read -r DB_USER DB_NAME < <(node /home/azureuser/app/deploy/backup/read-postgres-url.mjs /home/azureuser/app/.env)
+read -r DB_USER DB_NAME < <(node /opt/kaki/deploy/backup/read-postgres-url.mjs /opt/kaki/.env)
 gunzip -c /var/backups/kaki/kaki-YYYYmmddTHHMMSSZ.sql.gz |
-  docker compose -f /home/azureuser/app/docker/docker-compose.yml exec -T postgres \
+  docker compose -f /opt/kaki/docker/docker-compose.yml exec -T postgres \
   psql -w -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME"
 
 systemctl start kaki-server kaki-npc

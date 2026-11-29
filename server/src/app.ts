@@ -203,7 +203,7 @@ export interface KakiApp {
 function buildServerRouteTable({ auth }: { auth: Auth | undefined }): RoutedRoute[] {
   const routes: RoutedRoute[] = [
     { method: 'GET', path: '/health', access: 'public', handle: handleHealth },
-    // Deliberately outside the proxied prefixes: only the VM's own idle checker may read it.
+    // Deliberately outside the proxied prefixes: loopback idle status only.
     { method: 'GET', path: '/idle', access: 'loopback', handle: handleIdle },
     // One practice meeting per visitor; no sign-in, identified by its own cookie.
     { method: 'POST', path: '/api/practice', access: 'public', handle: handlePractice },
