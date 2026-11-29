@@ -78,9 +78,12 @@ export function LandingPage() {
         </section>
 
         <section className="landing-card" aria-label="Try a practice meeting">
-          <p className="eyebrow">On your own</p>
+          <p className="eyebrow">Simulated demo</p>
           <h2>Try a practice meeting</h2>
-          <p>You join alone; AI colleagues play the rest of the team.</p>
+          <p>
+            Join a simulated Nanyang Kopi meeting on your own; AI colleagues play the rest of the
+            team.
+          </p>
           <Link className="landing-go landing-go-secondary" to="/practice">
             Try a practice meeting
           </Link>

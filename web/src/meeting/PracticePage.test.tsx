@@ -58,6 +58,9 @@ describe('PracticePage', () => {
 
     render(<PracticePage />);
 
+    expect(
+      screen.getByText('Simulated demo meeting with AI colleagues from Nanyang Kopi.'),
+    ).toBeTruthy();
     expect(await screen.findByTestId('practice-room')).toHaveProperty('textContent', 'practice-1');
     expect(mocks.meetingId).toBe('practice-1');
     expect(fetchMock).toHaveBeenCalledWith('/api/practice', { method: 'POST' });

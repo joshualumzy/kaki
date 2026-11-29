@@ -95,23 +95,28 @@ export function PracticePage() {
   return (
     <div className="kd-join" role="region" aria-label="Practice meeting">
       <div className="kd-card">
-        <div className="kd-live">
-          <span className="kd-dot" />
-          Practice meeting
+        <div style={{ gridColumn: '1 / -1' }}>
+          <div className="kd-live">
+            <span className="kd-dot" />
+            Simulated demo · Practice meeting
+          </div>
+          <h1 className="kd-title">{busy ? 'Getting your room ready…' : 'Your room is not ready yet'}</h1>
+          <p className="kd-sub">
+            Simulated demo meeting with AI colleagues from Nanyang Kopi.
+          </p>
+          {problem === undefined ? (
+            <p className="kd-hint">This takes a moment.</p>
+          ) : (
+            <>
+              <p role="alert" className="kd-alert">
+                {problem}
+              </p>
+              <button type="button" className="kd-go" onClick={startNewPractice} disabled={busy}>
+                Retry
+              </button>
+            </>
+          )}
         </div>
-        <h1 className="kd-title">{busy ? 'Getting your room ready…' : 'Your room is not ready yet'}</h1>
-        {problem === undefined ? (
-          <p className="kd-hint">This takes a moment.</p>
-        ) : (
-          <>
-            <p role="alert" className="kd-alert">
-              {problem}
-            </p>
-            <button type="button" className="kd-go" onClick={startNewPractice} disabled={busy}>
-              Retry
-            </button>
-          </>
-        )}
       </div>
     </div>
   );

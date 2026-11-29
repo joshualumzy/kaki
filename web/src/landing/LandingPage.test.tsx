@@ -43,8 +43,10 @@ describe('LandingPage', () => {
     );
   });
 
-  it('links to the practice meeting', () => {
+  it('links to the practice meeting and badges it as a simulated demo', () => {
     renderPage();
+    const card = screen.getByRole('region', { name: 'Try a practice meeting' });
+    expect(card.textContent).toContain('Simulated demo');
     expect(screen.getByRole('link', { name: 'Try a practice meeting' }).getAttribute('href')).toBe('/practice');
   });
 
