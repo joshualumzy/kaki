@@ -24,7 +24,7 @@ import {
 } from '@kaki/shared';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { bearerToken, isLoopbackAddress, tokenMatches, type Principal } from '../http/access';
+import { bearerToken, isDirectLoopbackRequest, tokenMatches, type Principal } from '../http/access';
 import { cookieValue } from '../http/http';
 import { handleRoutedRequest } from '../http/dispatch';
 import type { MeetingPauseControl } from '../host';
@@ -541,12 +541,21 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
           : { ok: false, message: 'Service sign-in required' };
       }
       // No credential configured: only a direct local peer may use the service channel.
-      if (auth === undefined) return isLoopbackAddress(request.socket.remoteAddress)
-        ? { ok: true, principal: { kind: 'service' } }
-        : { ok: false, message: 'Service sign-in required' };
+      if (auth === undefined || auth.mode === 'local') {
+        return isDirectLoopbackRequest(request)
+          ? { ok: true, runner: auth !== undefined, principal: { kind: 'service' } }
+          : { ok: false, message: 'Service sign-in required' };
+      }
       return auth.authorize(request, audience, id);
     }
-    if (runnerRequest) {
+    const localTokenlessRunner =
+      !serviceTokenConfigured &&
+      auth?.mode === 'local' &&
+      isDirectLoopbackRequest(request) &&
+      request.headers.origin === undefined &&
+      request.headers.cookie === undefined &&
+      (session.active().npcs ?? []).length > 0;
+    if (runnerRequest || localTokenlessRunner) {
       if (audience.kind === 'screen') {
         return { ok: true, runner: true, principal: { kind: 'service' } };
       }
@@ -556,7 +565,9 @@ export async function createMeetingInstance(deps: MeetingInstanceDeps): Promise<
       if (runnerMayUseAudience(audience)) {
         return { ok: true, runner: true, principal: { kind: 'service' } };
       }
-      return { ok: false, message: 'The AI runner may not act as a human seat' };
+      if (runnerRequest) {
+        return { ok: false, message: 'The AI runner may not act as a human seat' };
+      }
     }
     if (auth === undefined) {
       // With sign-in off there is no owner to tell apart from the one practice visitor. Tag every

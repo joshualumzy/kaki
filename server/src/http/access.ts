@@ -74,6 +74,8 @@ interface RouteMatch<T extends Route> {
 
 interface AccessContext {
   authEnabled: boolean;
+  /** True when the server runs in loopback local-owner mode (`KAKI_AUTH=local`). */
+  localAuth?: boolean;
   devRoutes: boolean;
   /** True when a service token is configured, so service routes must present it in every mode. */
   serviceTokenConfigured: boolean;
@@ -150,22 +152,22 @@ export function accessProblem(
       // The local dev routes answer only under one meeting's own prefix, so a dev tool names
       // exactly which meeting it is poking.
       const prefixedDev = /^\/api\/meetings\/[^/?#]+\/dev\//.test(context.rawPath);
-      if (!context.devRoutes || !context.loopback || !prefixedDev) {
+      if (!context.devRoutes || !context.loopback || context.proxied || !prefixedDev) {
         return { status: 404, error: 'Not found' };
       }
-      if (context.authEnabled) return { status: 404, error: 'Not found' };
+      if (context.authEnabled && !context.localAuth) return { status: 404, error: 'Not found' };
       return undefined;
     }
 
     case 'service':
       // A configured service token always gates its routes, whether user sign-in is on or off.
-      if (context.serviceTokenConfigured || context.authEnabled) {
+      if (context.serviceTokenConfigured || (context.authEnabled && !context.localAuth)) {
         return principal.kind === 'service'
           ? undefined
           : { status: 401, error: 'Service sign-in required.', signInEnded: false };
       }
       // With no credentials configured, only the machine running Kaki may act as the runner.
-      return context.loopback
+      return context.loopback && !context.proxied
         ? undefined
         : { status: 401, error: 'Service sign-in required.', signInEnded: false };
 
@@ -180,7 +182,7 @@ export function accessProblem(
       if (accountUserId(principal) !== undefined) return undefined;
       return {
         status: principal.kind === 'anonymous' ? 401 : 403,
-        error: 'Sign in with Google to do that.',
+        error: 'Sign in to do that.',
         signInEnded: principal.kind === 'anonymous',
       };
 
@@ -360,6 +362,22 @@ export function isLoopbackAddress(address: string | undefined): boolean {
   return address !== undefined && isLoopbackHost(address);
 }
 
+/**
+ * Whether an HTTP or WebSocket request arrived directly from this machine without a non-loopback
+ * forwarded hop. Used for local-owner sign-in and tokenless local runner sockets.
+ */
+export function isDirectLoopbackRequest(request: IncomingMessage): boolean {
+  if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
+  const forwarded = request.headers['x-forwarded-for'];
+  if (forwarded === undefined) return true;
+  const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
+  const hops = raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  return hops.length > 0 && hops.every((hop) => isLoopbackHost(hop));
+}
+
 /** Whether the configured public URL uses https and so needs Secure cookies. */
 export function publicUrlIsHttps(env: NodeJS.ProcessEnv = process.env): boolean {
   return (env.KAKI_PUBLIC_URL ?? '').trim().toLowerCase().startsWith('https://');
@@ -438,6 +456,7 @@ export function assertSafeBind(
   host: string,
   authEnabled: boolean,
   env: NodeJS.ProcessEnv = process.env,
+  localAuth = false,
 ): void {
   const allowOpen = env.KAKI_ALLOW_OPEN === '1';
   const publicDeployment = servesPublicly(host, env);
@@ -449,6 +468,10 @@ export function assertSafeBind(
         'Set KAKI_AUTH=1 for a public server, or KAKI_ALLOW_OPEN=1 to allow this trusted, open demo.',
     );
   }
+
+  // Local loopback owner mode never requires an https KAKI_PUBLIC_URL; local sign-in itself is
+  // gated to loopback sockets, while LAN devices can only join a meeting link as guests.
+  if (localAuth) return;
 
   if (publicDeployment && !publicUrlIsHttps(env) && !allowOpen) {
     throw new Error(

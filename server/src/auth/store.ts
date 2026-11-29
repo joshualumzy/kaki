@@ -78,6 +78,19 @@ export class WorkspaceMemberError extends Error {
   }
 }
 
+/** Raised when registering an email address that already belongs to an existing account. */
+export class EmailAlreadyUsedError extends Error {
+  constructor(message = 'An account with that email already exists. Sign in instead.') {
+    super(message);
+    this.name = 'EmailAlreadyUsedError';
+  }
+}
+
+/** Canonical trimmed lowercase form used to store and look up account emails. */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 /** Compare an invite token without leaking its content through timing. */
 function sameToken(given: string, stored: string): boolean {
   const a = Buffer.from(given);
@@ -96,7 +109,24 @@ interface SeatClaim {
 /** Everything the auth module needs from persistence. */
 export interface AuthStore {
   findUserById(id: string): Promise<UserRecord | undefined>;
+  findUserByEmail(email: string): Promise<UserRecord | undefined>;
   findUserByGoogleSub(googleSub: string): Promise<UserRecord | undefined>;
+  /**
+   * Create a new email/password account and its personal workspace in one atomic step.
+   * Throws `EmailAlreadyUsedError` when another account already owns that email.
+   */
+  createPasswordUser(input: {
+    name: string;
+    email: string;
+    passwordHash: string;
+  }): Promise<UserRecord>;
+  /** Update the stored password hash for an existing account; false when the account is gone. */
+  setUserPassword(input: { userId: string; passwordHash: string }): Promise<boolean>;
+  /**
+   * Ensure the single-user local owner account and its personal workspace exist, updating its
+   * display name when `KAKI_LOCAL_USER_NAME` changes.
+   */
+  ensureLocalOwner(input: { email: string; name: string }): Promise<UserRecord>;
   /**
    * Upsert a Google user by `google_sub`, and on first sign-in create their personal workspace
    * with them as admin in the same transaction. A second sign-in neither duplicates the user nor
@@ -243,7 +273,7 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
 
   function rememberUser(user: UserRecord): UserRecord {
     usersById.set(user.id, user);
-    userIdByEmail.set(user.email, user.id);
+    userIdByEmail.set(normalizeEmail(user.email), user.id);
     if (user.googleSub !== null) userIdByGoogleSub.set(user.googleSub, user.id);
     return user;
   }
@@ -281,25 +311,82 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
     async findUserById(id) {
       return usersById.get(id);
     },
+    async findUserByEmail(email) {
+      const id = userIdByEmail.get(normalizeEmail(email));
+      return id === undefined ? undefined : usersById.get(id);
+    },
     async findUserByGoogleSub(googleSub) {
       const id = userIdByGoogleSub.get(googleSub);
       return id === undefined ? undefined : usersById.get(id);
     },
+    async createPasswordUser({ name, email, passwordHash }) {
+      const normalized = normalizeEmail(email);
+      if (userIdByEmail.has(normalized)) {
+        throw new EmailAlreadyUsedError();
+      }
+      const user: UserRecord = {
+        id: randomUUID(),
+        email: normalized,
+        passwordHash,
+        googleSub: null,
+        name: name.trim(),
+        picture: null,
+        createdAt: new Date(now()),
+      };
+      rememberUser(user);
+      insertWorkspace(randomUUID(), PERSONAL_WORKSPACE_NAME, 'personal', user.id, 'admin');
+      return user;
+    },
+    async setUserPassword({ userId, passwordHash }) {
+      const existing = usersById.get(userId);
+      if (existing === undefined) return false;
+      rememberUser({ ...existing, passwordHash });
+      return true;
+    },
+    async ensureLocalOwner({ email, name }) {
+      const normalized = normalizeEmail(email);
+      const trimmedName = name.trim();
+      const existingId = userIdByEmail.get(normalized);
+      if (existingId !== undefined) {
+        const existing = usersById.get(existingId);
+        if (existing !== undefined) {
+          const updated =
+            existing.name === trimmedName ? existing : rememberUser({ ...existing, name: trimmedName });
+          if (personalWorkspace(updated.id) === undefined) {
+            insertWorkspace(randomUUID(), PERSONAL_WORKSPACE_NAME, 'personal', updated.id, 'admin');
+          }
+          return updated;
+        }
+      }
+      const user: UserRecord = {
+        id: randomUUID(),
+        email: normalized,
+        passwordHash: null,
+        googleSub: null,
+        name: trimmedName,
+        picture: null,
+        createdAt: new Date(now()),
+      };
+      rememberUser(user);
+      insertWorkspace(randomUUID(), PERSONAL_WORKSPACE_NAME, 'personal', user.id, 'admin');
+      return user;
+    },
     async createGoogleUser({ googleSub, name, email, picture = null }) {
+      const emailKey = normalizeEmail(email);
       const existingBySub = userIdByGoogleSub.get(googleSub);
       if (existingBySub !== undefined) {
         const existing = usersById.get(existingBySub);
         if (existing !== undefined) {
-          const emailOwner = userIdByEmail.get(email);
+          const emailOwner = userIdByEmail.get(emailKey);
           if (emailOwner !== undefined && emailOwner !== existing.id) {
             throw new Error('That email already belongs to another account.');
           }
           const updated: UserRecord = { ...existing, name, email, picture: picture ?? existing.picture };
-          userIdByEmail.delete(existing.email);
+          userIdByEmail.delete(normalizeEmail(existing.email));
           return rememberUser(updated);
         }
       }
-      const existingByEmailId = userIdByEmail.get(email);
+      const existingByEmailId = userIdByEmail.get(emailKey);
       if (existingByEmailId !== undefined) {
         const existing = usersById.get(existingByEmailId);
         if (existing === undefined) throw new Error('The existing user row is missing');
@@ -330,11 +417,11 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
     async updateUserProfile({ id, name, email, picture }) {
       const existing = usersById.get(id);
       if (existing === undefined) return;
-      const emailOwner = userIdByEmail.get(email);
+      const emailOwner = userIdByEmail.get(normalizeEmail(email));
       if (emailOwner !== undefined && emailOwner !== id) {
         throw new Error('That email already belongs to another account.');
       }
-      userIdByEmail.delete(existing.email);
+      userIdByEmail.delete(normalizeEmail(existing.email));
       rememberUser({ ...existing, name, email, ...(picture === undefined ? {} : { picture }) });
     },
     async createSession(session) {
@@ -603,7 +690,7 @@ export function createMemoryAuthStore(now: () => number = Date.now): AuthStore {
       }
       const user = usersById.get(userId);
       if (user !== undefined) {
-        userIdByEmail.delete(user.email);
+        userIdByEmail.delete(normalizeEmail(user.email));
         if (user.googleSub !== null) userIdByGoogleSub.delete(user.googleSub);
       }
       usersById.delete(userId);

@@ -1,21 +1,76 @@
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Pool } from 'pg';
-import { MEETING_ENDED_MESSAGE } from '@kaki/shared';
+import { isObject, MEETING_ENDED_MESSAGE } from '@kaki/shared';
 import type { ClientAudience } from '../core/audience';
-import { publicUrlIsHttps, type Principal } from '../http/access';
-import { sendJson } from '../http/http';
+import {
+  clientAddress,
+  isCrossSiteRequest,
+  isDirectLoopbackRequest,
+  publicUrlIsHttps,
+  type Principal,
+} from '../http/access';
+import { createAttemptLimiter } from '../http/attemptLimiter';
+import { readJsonBody, sendJson } from '../http/http';
 import { clearSessionCookie, readSessionCookie, SESSION_TTL_MS, sessionCookie } from './cookie';
 import {
   createGoogleSignIn,
   GOOGLE_NOT_SET_UP_MESSAGE,
+  safeNext,
   sendAuthFailure,
   type GoogleSignIn,
 } from './google';
-import { hashToken } from './password';
+import { hashPassword, hashToken, verifyPassword } from './password';
 import { createPostgresAuthStore } from './postgres';
 import { ensureAuthSchema } from './schema';
-import type { AuthStore, SessionKind, SessionRecord } from './store';
+import {
+  createMemoryAuthStore,
+  EmailAlreadyUsedError,
+  normalizeEmail,
+  type AuthStore,
+  type SessionKind,
+  type SessionRecord,
+  type UserRecord,
+} from './store';
+
+/** The deployment modes Kaki's auth feature runs in. */
+export type AuthMode = 'standard' | 'local';
+
+/** How `KAKI_AUTH` configures the server at startup, including explicitly turning auth off. */
+export type ConfiguredAuthMode = 'off' | AuthMode;
+
+/** Which sign-in methods the server currently offers to browsers. */
+export interface AuthProviders {
+  google: boolean;
+  password: boolean;
+  local: boolean;
+}
+
+/** Reserved email address for the persistent single-user local owner account. */
+export const LOCAL_OWNER_EMAIL = 'owner@kaki.local';
+
+/** Default display name for the local owner when `KAKI_LOCAL_USER_NAME` is unset. */
+export const DEFAULT_LOCAL_OWNER_NAME = 'Local Owner';
+
+const PASSWORD_BODY_MAX_BYTES = 16_384;
+const MIN_NAME_LENGTH = 1;
+const MAX_NAME_LENGTH = 60;
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
+const MAX_EMAIL_LENGTH = 254;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WRONG_CREDENTIALS_MESSAGE = 'Wrong email or password.';
+
+let dummyPasswordHashPromise: Promise<string> | undefined;
+
+function getDummyPasswordHash(): Promise<string> {
+  dummyPasswordHashPromise ??= hashPassword('kaki-dummy-password-verification');
+  return dummyPasswordHashPromise;
+}
+
+function isValidEmail(email: string): boolean {
+  return email.length >= 3 && email.length <= MAX_EMAIL_LENGTH && EMAIL_PATTERN.test(email);
+}
 
 /** The result of checking a WebSocket upgrade against the session cookie. */
 type AuthDecision =
@@ -37,6 +92,10 @@ export type SessionEndReason = 'replaced' | 'revoked';
 
 /** The auth feature the HTTP server and WebSocket hub call into. */
 export interface Auth {
+  /** Whether auth runs in multi-user standard mode (`KAKI_AUTH=1`) or loopback local mode (`KAKI_AUTH=local`). */
+  readonly mode: AuthMode;
+  /** Sign-in capabilities advertised by `GET /api/auth/me`. */
+  readonly providers: AuthProviders;
   /** Handle an auth or join request; false means the path belongs to another route. */
   handleHttp(request: IncomingMessage, response: ServerResponse): Promise<boolean>;
   /**
@@ -97,6 +156,24 @@ export type MeetingHostCheck = (meetingId: string, userId: string) => Promise<bo
 /** Everything the auth module needs, injected so tests can use an in-memory store. */
 export interface AuthOptions {
   store: AuthStore;
+  /** Deployment mode; defaults to `'standard'`. */
+  mode?: AuthMode;
+  /** Enable self-hosted email/password registration and login routes. */
+  password?: boolean;
+  /** Explicit provider capability overrides advertised on `/api/auth/me`. */
+  providers?: Partial<AuthProviders>;
+  /** Display name for the local loopback owner account in `'local'` mode. */
+  localOwnerName?: string;
+  /** Whether open password registration is permitted; defaults to `KAKI_ALLOW_SIGNUP !== '0'`. */
+  allowSignup?: boolean | (() => boolean);
+  /** Max password registrations allowed per client IP per minute; defaults to 10. */
+  registerAttemptLimit?: number;
+  /** Max failed password logins allowed per client IP per minute; defaults to 20. */
+  loginIpAttemptLimit?: number;
+  /** Max failed password logins allowed per IP + email pair per minute; defaults to 10. */
+  loginAccountAttemptLimit?: number;
+  /** Environment used for proxy-aware client IP and cross-site origin checks. */
+  env?: NodeJS.ProcessEnv;
   /** The seats offered right now, for an authorize check that names one. */
   offeredRoles?: () => readonly string[];
   secureCookies?: boolean;
@@ -126,18 +203,62 @@ function principalFor(session: SessionRecord, meetingId: string): Principal {
   };
 }
 
+function publicUser(user: UserRecord): { id: string; name: string; email: string } {
+  return { id: user.id, name: user.name ?? user.email, email: user.email };
+}
+
 /** Create the auth feature: endpoints, session cookies and WebSocket gating. */
-export function createAuth({
-  store,
-  offeredRoles: readOfferedRoles,
-  secureCookies = false,
-  now = Date.now,
-  log = () => undefined,
-  google,
-}: AuthOptions): Auth {
+export function createAuth(options: AuthOptions): Auth {
+  const {
+    store,
+    offeredRoles: readOfferedRoles,
+    secureCookies = false,
+    now = Date.now,
+    log = () => undefined,
+    google,
+    env = process.env,
+    registerAttemptLimit = 10,
+    loginIpAttemptLimit = 20,
+    loginAccountAttemptLimit = 10,
+  } = options;
+  const mode: AuthMode = options.mode ?? 'standard';
+  const providers: AuthProviders = {
+    google: options.providers?.google ?? (mode === 'local' ? false : google !== undefined),
+    password: options.providers?.password ?? (options.password === true),
+    local: options.providers?.local ?? (mode === 'local'),
+  };
+  const includeProviders =
+    options.mode !== undefined || options.password !== undefined || options.providers !== undefined;
+  const providersPayload = includeProviders ? { providers } : {};
+  const localOwnerName =
+    options.localOwnerName?.trim() ||
+    env.KAKI_LOCAL_USER_NAME?.trim() ||
+    DEFAULT_LOCAL_OWNER_NAME;
+  const signupAllowed = (): boolean => {
+    if (typeof options.allowSignup === 'boolean') return options.allowSignup;
+    if (typeof options.allowSignup === 'function') return options.allowSignup();
+    return env.KAKI_ALLOW_SIGNUP?.trim() !== '0';
+  };
+
+  const registerAttempts = createAttemptLimiter({
+    limit: registerAttemptLimit,
+    windowMs: 60_000,
+    now,
+  });
+  const loginIpAttempts = createAttemptLimiter({
+    limit: loginIpAttemptLimit,
+    windowMs: 60_000,
+    now,
+  });
+  const loginAccountAttempts = createAttemptLimiter({
+    limit: loginAccountAttemptLimit,
+    windowMs: 60_000,
+    now,
+  });
+
   const sessionEndedHandlers = new Set<(sessionTokenHash: string, reason: SessionEndReason) => void>();
   const userEndedHandlers = new Set<(userId: string) => void>();
-  let offeredRoles: () => readonly string[] = readOfferedRoles ?? (() => []);
+  const offeredRoles: () => readonly string[] = readOfferedRoles ?? (() => []);
   let meetingHost: MeetingHostCheck | undefined;
 
   async function currentSession(request: IncomingMessage): Promise<SessionRecord | undefined> {
@@ -204,6 +325,14 @@ export function createAuth({
       userId,
       expiresAt: new Date(now() + SESSION_TTL_MS),
     };
+  }
+
+  async function startUserSession(response: ServerResponse, user: UserRecord): Promise<void> {
+    const token = randomBytes(32).toString('base64url');
+    await store.createSession(
+      sessionRecord(token, 'user', null, null, null, user.name ?? user.email, user.id),
+    );
+    response.setHeader('set-cookie', sessionCookie(token, secureCookies));
   }
 
   async function enterSeat(
@@ -291,7 +420,7 @@ export function createAuth({
     if (session === undefined) {
       // Signed out is a normal state, not an error: a page can ask who this browser is without
       // earning a scary 401 in every signed-out visitor's console.
-      sendJson(response, 200, { authEnabled: true, kind: null });
+      sendJson(response, 200, { authEnabled: true, kind: null, ...providersPayload });
       return;
     }
     // Host and participant sessions taken in a meeting still belong to the signed-in account:
@@ -303,18 +432,19 @@ export function createAuth({
     if (accountId !== null && accountId !== undefined) {
       const user = await store.findUserById(accountId);
       if (user === undefined) {
-        sendJson(response, 401, { error: 'Not signed in', authEnabled: true });
+        sendJson(response, 401, { error: 'Not signed in', authEnabled: true, ...providersPayload });
         return;
       }
       sendJson(response, 200, {
         kind: 'user',
-        user: { id: user.id, name: user.name ?? user.email, email: user.email },
+        user: publicUser(user),
         authEnabled: true,
+        ...providersPayload,
       });
       return;
     }
     if (session.kind === 'user') {
-      sendJson(response, 401, { error: 'Not signed in', authEnabled: true });
+      sendJson(response, 401, { error: 'Not signed in', authEnabled: true, ...providersPayload });
       return;
     }
     if (session.kind === 'guest') {
@@ -322,6 +452,7 @@ export function createAuth({
         kind: 'guest',
         name: session.displayName ?? '',
         authEnabled: true,
+        ...providersPayload,
       });
       return;
     }
@@ -331,16 +462,196 @@ export function createAuth({
       (session.role === null || !(await sessionOwnsSeat(session, session.role)))
     ) {
       // The session no longer holds a seat, so it cannot act as one.
-      sendJson(response, 401, { error: 'Not signed in', authEnabled: true });
+      sendJson(response, 401, { error: 'Not signed in', authEnabled: true, ...providersPayload });
       return;
     }
     sendJson(
       response,
       200,
       session.kind === 'host'
-        ? { kind: 'host', authEnabled: true }
-        : { kind: 'participant', role: session.role, authEnabled: true },
+        ? { kind: 'host', authEnabled: true, ...providersPayload }
+        : { kind: 'participant', role: session.role, authEnabled: true, ...providersPayload },
     );
+  }
+
+  function localGuardProblem(request: IncomingMessage): string | undefined {
+    if (isCrossSiteRequest(request, env)) {
+      return 'This request came from another site, so Kaki refused it. Open Kaki directly and try again.';
+    }
+    if (!isDirectLoopbackRequest(request)) {
+      return 'Local sign-in is only available from this machine.';
+    }
+    return undefined;
+  }
+
+  async function handleLocalSignIn(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const problem = localGuardProblem(request);
+    if (problem !== undefined) {
+      sendJson(response, 403, { error: problem });
+      return;
+    }
+    const user = await store.ensureLocalOwner({
+      email: LOCAL_OWNER_EMAIL,
+      name: localOwnerName,
+    });
+    await startUserSession(response, user);
+    sendJson(response, 200, { ok: true, user: publicUser(user) });
+  }
+
+  async function handleLocalStart(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    const problem = localGuardProblem(request);
+    if (problem !== undefined) {
+      sendAuthFailure(request, response, 403, problem);
+      return;
+    }
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    const next = safeNext(url.searchParams.get('next'));
+    const user = await store.ensureLocalOwner({
+      email: LOCAL_OWNER_EMAIL,
+      name: localOwnerName,
+    });
+    await startUserSession(response, user);
+    response.writeHead(302, { location: next });
+    response.end();
+  }
+
+  async function handlePasswordRegister(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (isCrossSiteRequest(request, env)) {
+      sendJson(response, 403, {
+        error: 'This request came from another site, so Kaki refused it. Open Kaki directly and try again.',
+      });
+      return;
+    }
+    if (!signupAllowed()) {
+      sendJson(response, 403, {
+        error: 'Creating new accounts is turned off on this server. Ask an admin for an account.',
+      });
+      return;
+    }
+    const ip = clientAddress(request, env);
+    if (registerAttempts.isLimited(ip)) {
+      sendJson(response, 429, {
+        error: 'Too many sign-up attempts. Wait a minute and try again.',
+      });
+      return;
+    }
+    registerAttempts.recordAttempt(ip);
+
+    const parsed = await readJsonBody(request, PASSWORD_BODY_MAX_BYTES);
+    if (!parsed.ok) {
+      sendJson(response, parsed.status, { error: parsed.error });
+      return;
+    }
+    if (!isObject(parsed.value)) {
+      sendJson(response, 400, { error: 'Enter your name, email and password.' });
+      return;
+    }
+
+    const rawName = typeof parsed.value.name === 'string' ? parsed.value.name.trim() : '';
+    if (rawName.length < MIN_NAME_LENGTH || rawName.length > MAX_NAME_LENGTH) {
+      sendJson(response, 400, { error: 'Enter a name between 1 and 60 characters.' });
+      return;
+    }
+    const rawEmail = typeof parsed.value.email === 'string' ? normalizeEmail(parsed.value.email) : '';
+    if (!isValidEmail(rawEmail)) {
+      sendJson(response, 400, { error: 'Enter a valid email address.' });
+      return;
+    }
+    const rawPassword = typeof parsed.value.password === 'string' ? parsed.value.password : '';
+    if (rawPassword.length < MIN_PASSWORD_LENGTH || rawPassword.length > MAX_PASSWORD_LENGTH) {
+      sendJson(response, 400, { error: 'Choose a password between 8 and 128 characters.' });
+      return;
+    }
+
+    const passwordHash = await hashPassword(rawPassword);
+    let user: UserRecord;
+    try {
+      user = await store.createPasswordUser({
+        name: rawName,
+        email: rawEmail,
+        passwordHash,
+      });
+    } catch (error) {
+      if (error instanceof EmailAlreadyUsedError) {
+        sendJson(response, 409, { error: error.message });
+        return;
+      }
+      throw error;
+    }
+
+    await startUserSession(response, user);
+    sendJson(response, 200, { user: publicUser(user) });
+  }
+
+  async function handlePasswordLogin(
+    request: IncomingMessage,
+    response: ServerResponse,
+  ): Promise<void> {
+    if (isCrossSiteRequest(request, env)) {
+      sendJson(response, 403, {
+        error: 'This request came from another site, so Kaki refused it. Open Kaki directly and try again.',
+      });
+      return;
+    }
+    const parsed = await readJsonBody(request, PASSWORD_BODY_MAX_BYTES);
+    if (!parsed.ok) {
+      sendJson(response, parsed.status, { error: parsed.error });
+      return;
+    }
+    if (!isObject(parsed.value)) {
+      sendJson(response, 400, { error: 'Enter your email and password.' });
+      return;
+    }
+    const rawEmail = typeof parsed.value.email === 'string' ? normalizeEmail(parsed.value.email) : '';
+    const rawPassword = typeof parsed.value.password === 'string' ? parsed.value.password : '';
+    if (rawEmail === '' || rawPassword === '') {
+      sendJson(response, 400, { error: 'Enter your email and password.' });
+      return;
+    }
+
+    const ip = clientAddress(request, env);
+    const accountKey = `${ip}\u0000${rawEmail}`;
+    if (loginIpAttempts.isLimited(ip) || loginAccountAttempts.isLimited(accountKey)) {
+      sendJson(response, 429, {
+        error: 'Too many sign-in attempts. Wait a minute and try again.',
+      });
+      return;
+    }
+
+    const user = isValidEmail(rawEmail) ? await store.findUserByEmail(rawEmail) : undefined;
+    if (
+      user === undefined ||
+      user.passwordHash === null ||
+      rawPassword.length > MAX_PASSWORD_LENGTH
+    ) {
+      const dummyHash = await getDummyPasswordHash();
+      await verifyPassword('kaki-wrong-password-placeholder', dummyHash);
+      loginIpAttempts.recordFailure(ip);
+      loginAccountAttempts.recordFailure(accountKey);
+      sendJson(response, 401, { error: WRONG_CREDENTIALS_MESSAGE });
+      return;
+    }
+
+    const matched = await verifyPassword(rawPassword, user.passwordHash);
+    if (!matched) {
+      loginIpAttempts.recordFailure(ip);
+      loginAccountAttempts.recordFailure(accountKey);
+      sendJson(response, 401, { error: WRONG_CREDENTIALS_MESSAGE });
+      return;
+    }
+
+    loginAccountAttempts.clear(accountKey);
+    await startUserSession(response, user);
+    sendJson(response, 200, { user: publicUser(user) });
   }
 
   /**
@@ -449,9 +760,11 @@ export function createAuth({
     return { ok: true, session, principal };
   }
 
-  log('kaki auth: enabled');
+  log(`kaki auth: enabled (${mode})`);
 
   return {
+    mode,
+    providers,
     store,
     secureCookies,
     enterSeat,
@@ -514,6 +827,26 @@ export function createAuth({
         await handleMe(request, response);
         return true;
       }
+      if (providers.local) {
+        if (request.method === 'POST' && path === '/api/auth/local') {
+          await handleLocalSignIn(request, response);
+          return true;
+        }
+        if (request.method === 'GET' && path === '/api/auth/local/start') {
+          await handleLocalStart(request, response);
+          return true;
+        }
+      }
+      if (providers.password) {
+        if (request.method === 'POST' && path === '/api/auth/password/register') {
+          await handlePasswordRegister(request, response);
+          return true;
+        }
+        if (request.method === 'POST' && path === '/api/auth/password/login') {
+          await handlePasswordLogin(request, response);
+          return true;
+        }
+      }
       if (
         request.method === 'GET' &&
         (path === '/api/auth/google/start' || path === '/api/auth/google/callback')
@@ -528,7 +861,7 @@ export function createAuth({
       return false;
     },
 
-    async authorize(request, audience, meetingId, options = {}) {
+    async authorize(request, audience, meetingId, authorizeOptions = {}) {
       const resolved = await resolveRequest(request, meetingId);
       if (!resolved.ok) {
         return { ok: false, message: resolved.ended ? MEETING_ENDED_MESSAGE : 'Sign in required' };
@@ -576,7 +909,7 @@ export function createAuth({
       const role = audience.kind === 'role' ? audience.role : undefined;
       const holdsSeat =
         role !== undefined &&
-        (options.anyOfferedSeat === true || seatIsOffered(role)) &&
+        (authorizeOptions.anyOfferedSeat === true || seatIsOffered(role)) &&
         ((principal.kind === 'seat' && principal.role === role) ||
           (principal.kind === 'host' && principal.seat === role));
       if (!holdsSeat) {
@@ -588,6 +921,9 @@ export function createAuth({
     async close() {
       sessionEndedHandlers.clear();
       userEndedHandlers.clear();
+      registerAttempts.clearAll();
+      loginIpAttempts.clearAll();
+      loginAccountAttempts.clearAll();
       await store.close();
     },
   };
@@ -609,16 +945,85 @@ export function secureCookiesFromEnv(env: NodeJS.ProcessEnv = process.env): bool
   return publicUrlIsHttps(env);
 }
 
-/** Build the Postgres-backed auth feature from environment variables. */
+/**
+ * Resolve `KAKI_AUTH` from environment variables. Unset defaults to `'local'` so local development
+ * gets a working owner account without OAuth setup; `'0'` turns auth off; `'1'` turns team auth on.
+ */
+export function resolveAuthMode(env: NodeJS.ProcessEnv = process.env): ConfiguredAuthMode {
+  const raw = env.KAKI_AUTH?.trim();
+  if (raw === undefined || raw === '' || raw === 'local') return 'local';
+  if (raw === '1') return 'standard';
+  if (raw === '0') return 'off';
+  throw new Error(`kaki auth: invalid KAKI_AUTH="${raw}": expected "1", "local", or "0".`);
+}
+
+/** Build the auth feature from environment variables (`KAKI_AUTH=local` or `KAKI_AUTH=1`). */
 export async function createAuthFromEnv({
   env = process.env,
   now = Date.now,
+  store: injectedStore,
 }: {
   env?: NodeJS.ProcessEnv;
   now?: () => number;
+  store?: AuthStore;
 } = {}): Promise<Auth> {
+  const mode = resolveAuthMode(env);
+  if (mode === 'off') {
+    throw new Error('kaki auth: KAKI_AUTH=0 turns sign-in off; createAuthFromEnv cannot run.');
+  }
+
+  if (mode === 'local') {
+    const ownerName = env.KAKI_LOCAL_USER_NAME?.trim() || DEFAULT_LOCAL_OWNER_NAME;
+    const connectionString = env.POSTGRES_URL?.trim();
+    if (injectedStore !== undefined) {
+      await injectedStore.ensureLocalOwner({ email: LOCAL_OWNER_EMAIL, name: ownerName });
+      return createAuth({
+        store: injectedStore,
+        mode: 'local',
+        password: false,
+        localOwnerName: ownerName,
+        secureCookies: false,
+        now,
+        env,
+      });
+    }
+    if (connectionString === undefined || connectionString === '') {
+      const store = createMemoryAuthStore(now);
+      await store.ensureLocalOwner({ email: LOCAL_OWNER_EMAIL, name: ownerName });
+      return createAuth({
+        store,
+        mode: 'local',
+        password: false,
+        localOwnerName: ownerName,
+        secureCookies: false,
+        now,
+        env,
+      });
+    }
+    const pool = new Pool({ connectionString });
+    pool.on('error', (error) => console.error('kaki auth: database error', error));
+    try {
+      await ensureAuthSchema(pool);
+      const store = createPostgresAuthStore(pool);
+      await store.ensureLocalOwner({ email: LOCAL_OWNER_EMAIL, name: ownerName });
+      return createAuth({
+        store,
+        mode: 'local',
+        password: false,
+        localOwnerName: ownerName,
+        secureCookies: false,
+        now,
+        env,
+      });
+    } catch (error) {
+      await pool.end().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  // Standard multi-user auth (`KAKI_AUTH=1`)
   const connectionString = env.POSTGRES_URL?.trim();
-  if (connectionString === undefined || connectionString === '') {
+  if (injectedStore === undefined && (connectionString === undefined || connectionString === '')) {
     throw new Error(
       'kaki auth: KAKI_AUTH=1 needs POSTGRES_URL set to the Postgres connection string.',
     );
@@ -628,6 +1033,28 @@ export async function createAuthFromEnv({
     throw new Error(
       'kaki auth: KAKI_AUTH=1 needs KAKI_SERVICE_TOKEN (the same value for the server and npm run npc), or the AI colleagues cannot open the meeting.',
     );
+  }
+  validateGoogleEnv(env);
+  const passwordEnabled = env.KAKI_PASSWORD_AUTH?.trim() !== '0';
+  const hasGoogleCreds = Boolean(env.KAKI_GOOGLE_CLIENT_ID?.trim()) && Boolean(env.KAKI_GOOGLE_CLIENT_SECRET?.trim());
+  if (!hasGoogleCreds && !passwordEnabled) {
+    throw new Error(
+      'kaki auth: KAKI_AUTH=1 has no sign-in method enabled. Keep password sign-in on or set KAKI_GOOGLE_CLIENT_ID and KAKI_GOOGLE_CLIENT_SECRET.',
+    );
+  }
+
+  if (injectedStore !== undefined) {
+    const secureCookies = secureCookiesFromEnv(env);
+    const google = createGoogleFromEnv(env, { store: injectedStore, secureCookies, now });
+    return createAuth({
+      store: injectedStore,
+      mode: 'standard',
+      password: passwordEnabled,
+      secureCookies,
+      now,
+      env,
+      ...(google === undefined ? {} : { google }),
+    });
   }
 
   const pool = new Pool({ connectionString });
@@ -640,13 +1067,16 @@ export async function createAuthFromEnv({
     const google = createGoogleFromEnv(env, { store, secureCookies, now });
     if (google === undefined) {
       console.log(
-        'kaki auth: Google sign-in is off: set KAKI_GOOGLE_CLIENT_ID, KAKI_GOOGLE_CLIENT_SECRET and KAKI_PUBLIC_URL to turn it on.',
+        'kaki auth: Google sign-in is off (email and password sign-in is active). Set KAKI_GOOGLE_CLIENT_ID and KAKI_GOOGLE_CLIENT_SECRET to enable Google sign-in too.',
       );
     }
     return createAuth({
       store,
+      mode: 'standard',
+      password: passwordEnabled,
       secureCookies,
       now,
+      env,
       ...(google === undefined ? {} : { google }),
     });
   } catch (error) {
@@ -655,24 +1085,29 @@ export async function createAuthFromEnv({
   }
 }
 
-/** Build the Google flow only when every credential is present; never fall back silently. */
+/** Reject half-configured Google OAuth variables loudly so typos never go unnoticed. */
+function validateGoogleEnv(env: NodeJS.ProcessEnv): void {
+  const hasId = Boolean(env.KAKI_GOOGLE_CLIENT_ID?.trim());
+  const hasSecret = Boolean(env.KAKI_GOOGLE_CLIENT_SECRET?.trim());
+  if (hasId !== hasSecret) {
+    throw new Error(
+      'kaki auth: KAKI_GOOGLE_CLIENT_ID and KAKI_GOOGLE_CLIENT_SECRET must both be set to enable Google sign-in, or both omitted.',
+    );
+  }
+}
+
+/** Build the Google flow when both OAuth credentials are present. */
 function createGoogleFromEnv(
   env: NodeJS.ProcessEnv,
   deps: { store: AuthStore; secureCookies: boolean; now: () => number },
 ): GoogleSignIn | undefined {
   const clientId = env.KAKI_GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.KAKI_GOOGLE_CLIENT_SECRET?.trim();
-  const publicUrl = env.KAKI_PUBLIC_URL?.trim();
-  if (
-    clientId === undefined ||
-    clientId === '' ||
-    clientSecret === undefined ||
-    clientSecret === '' ||
-    publicUrl === undefined ||
-    publicUrl === ''
-  ) {
+  if (clientId === undefined || clientId === '' || clientSecret === undefined || clientSecret === '') {
     return undefined;
   }
+  const port = env.PORT?.trim() || '3001';
+  const publicUrl = env.KAKI_PUBLIC_URL?.trim() || `http://localhost:${port}`;
   return createGoogleSignIn({
     store: deps.store,
     clientId,

@@ -8,7 +8,7 @@ import {
   assertSafeMattermost,
   bearerToken,
   isCrossSiteRequest,
-  isLoopbackAddress,
+  isDirectLoopbackRequest,
   matchRoute,
   tokenMatches,
   type Route,
@@ -216,6 +216,10 @@ function buildServerRouteTable({ auth }: { auth: Auth | undefined }): RoutedRout
     { method: 'POST', path: '/api/auth/logout', access: 'public', handle: handleAuthRoutes },
     { method: 'POST', path: '/api/auth/logout-all', access: 'public', handle: handleAuthRoutes },
     { method: 'GET', path: '/api/auth/me', access: 'public', handle: handleAuthRoutes },
+    { method: 'POST', path: '/api/auth/local', access: 'public', handle: handleAuthRoutes },
+    { method: 'GET', path: '/api/auth/local/start', access: 'public', handle: handleAuthRoutes },
+    { method: 'POST', path: '/api/auth/password/register', access: 'public', handle: handleAuthRoutes },
+    { method: 'POST', path: '/api/auth/password/login', access: 'public', handle: handleAuthRoutes },
     { method: 'GET', path: '/api/auth/google/start', access: 'public', handle: handleAuthRoutes },
     { method: 'GET', path: '/api/auth/google/callback', access: 'public', handle: handleAuthRoutes },
     { method: 'DELETE', path: '/api/account', access: 'user', handle: handleDeleteAccount },
@@ -352,7 +356,7 @@ function createRunnerControl({
       if (serviceToken !== undefined && serviceToken !== '') {
         return tokenMatches(bearerToken(request), serviceToken);
       }
-      return !authOn && isLoopbackAddress(request.socket.remoteAddress);
+      return !authOn && isDirectLoopbackRequest(request);
     },
     handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
       if (!this.allowed(request)) {
@@ -432,9 +436,10 @@ export async function createApp({
   speechRecognition = 'server',
   idleClock,
 }: CreateAppOptions): Promise<KakiApp> {
-  assertSafeBind(host, auth !== undefined);
-  assertSafeMattermost(auth !== undefined);
-  if (devRoutes && auth !== undefined) {
+  const localAuth = auth?.mode === 'local';
+  assertSafeBind(host, auth !== undefined, process.env, localAuth);
+  assertSafeMattermost(auth !== undefined && !localAuth);
+  if (devRoutes && auth !== undefined && !localAuth) {
     throw new Error(
       'kaki server: KAKI_DEV_ROUTES=1 cannot be combined with KAKI_AUTH=1; the dev routes are a local-only tool. Unset one of them.',
     );
@@ -549,7 +554,7 @@ export async function createApp({
   // runner is away. Its listener reads the registry lazily, after the registry is built.
   const runnerControl = createRunnerControl({
     serviceToken,
-    authOn: auth !== undefined,
+    authOn: auth !== undefined && auth.mode !== 'local',
     openMeetings: () => registry.openMeetings(),
   });
 

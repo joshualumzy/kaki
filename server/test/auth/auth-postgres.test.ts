@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPostgresAuthStore } from '../../src/auth/postgres';
+import { hashPassword, verifyPassword } from '../../src/auth/password';
 import { ensureAuthSchema } from '../../src/auth/schema';
-import { WorkspaceMemberError, type AuthStore } from '../../src/auth/store';
+import { EmailAlreadyUsedError, WorkspaceMemberError, type AuthStore } from '../../src/auth/store';
 import { createPostgresAccountDataDeletion } from '../../src/account/deleteAccountData';
 import { createPostgresMeetingStore } from '../../src/meeting/registry';
 import { createPostgresWorkspaceToolStore } from '../../src/workspace/tools';
@@ -525,5 +526,48 @@ describe.skipIf(connectionString === undefined)('postgres auth store', () => {
         title: 'After removal',
       }),
     ).rejects.toThrow(/not a member/);
+  });
+
+  it('creates a password user with a personal workspace, normalizes email, and ensures a local owner', async () => {
+    const rawEmail = `  Password-${randomUUID()}@Example.TEST `;
+    const passwordHash = await hashPassword('postgres-password-123');
+    const created = await store.createPasswordUser({
+      name: 'Password User',
+      email: rawEmail,
+      passwordHash,
+    });
+    expect(created.email).toBe(rawEmail.trim().toLowerCase());
+    expect(created.passwordHash).toBe(passwordHash);
+    expect(await verifyPassword('postgres-password-123', created.passwordHash ?? '')).toBe(true);
+
+    const found = await store.findUserByEmail(rawEmail.toUpperCase());
+    expect(found?.id).toBe(created.id);
+
+    const workspaces = await store.listWorkspacesForUser(created.id);
+    expect(workspaces).toHaveLength(1);
+    expect(workspaces[0]).toMatchObject({
+      workspace: { name: 'My workspace', kind: 'personal' },
+      role: 'admin',
+    });
+
+    await expect(
+      store.createPasswordUser({
+        name: 'Duplicate',
+        email: created.email.toUpperCase(),
+        passwordHash,
+      }),
+    ).rejects.toBeInstanceOf(EmailAlreadyUsedError);
+
+    const newHash = await hashPassword('updated-password-456');
+    expect(await store.setUserPassword({ userId: created.id, passwordHash: newHash })).toBe(true);
+    const updated = await store.findUserById(created.id);
+    expect(await verifyPassword('updated-password-456', updated?.passwordHash ?? '')).toBe(true);
+
+    const localEmail = `owner-${randomUUID()}@kaki.local`;
+    const localFirst = await store.ensureLocalOwner({ email: localEmail, name: 'Local Owner' });
+    const localSecond = await store.ensureLocalOwner({ email: localEmail, name: 'Renamed Owner' });
+    expect(localSecond.id).toBe(localFirst.id);
+    expect(localSecond.name).toBe('Renamed Owner');
+    expect(await store.listWorkspacesForUser(localFirst.id)).toHaveLength(1);
   });
 });

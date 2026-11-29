@@ -106,6 +106,7 @@ export async function handleRoutedRequest(
     if (countsAsAction(method, match.route, principal)) context.idle.recordAction();
     const denied = accessProblem(match.route, principal, {
       authEnabled: context.auth !== undefined,
+      localAuth: context.auth?.mode === 'local',
       devRoutes: context.devRoutes,
       serviceTokenConfigured: context.serviceToken !== undefined && context.serviceToken !== '',
       loopback: isLoopbackAddress(request.socket.remoteAddress),

@@ -6,11 +6,12 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
     create table if not exists users (
       id text primary key,
       email text not null unique,
-      password_hash text not null,
+      password_hash text,
       created_at timestamptz not null default now()
     )
   `);
-  // Google is the product sign-in; an account row has no password of its own.
+  // Accounts may sign in with Google, email and password, or the local loopback owner.
+  await pool.query('alter table users add column if not exists password_hash text');
   await pool.query('alter table users add column if not exists google_sub text');
   await pool.query('alter table users add column if not exists name text');
   await pool.query('alter table users add column if not exists picture text');
