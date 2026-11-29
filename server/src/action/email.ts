@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { errorMessage, isObject } from '@kaki/shared';
 import { createTransport, type Transporter } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
@@ -13,6 +12,7 @@ import { publicArtifactUrl } from './publicToolUrls';
 import { ActionError, createActionModule, plainReason, factsForTask } from './runner';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const PRECHECK_TIMEOUT_MS = 2_000;
 
 const CONFIG_MESSAGE = 'Email is not connected for this workspace.';
 
@@ -281,17 +281,27 @@ export function createEmailModule({
     return transport.sendMail(message);
   }
 
-  async function viewUrl(settings: EmailSettings, messageId: string, signal: AbortSignal): Promise<string> {
+  function taskMessageId(taskId: string): string {
+    return `<kaki-${taskId.replace(/[^a-zA-Z0-9._-]/g, '')}@kaki.local>`;
+  }
+
+  async function findDeliveredUrl(
+    settings: EmailSettings,
+    messageId: string,
+    signal: AbortSignal,
+    lookupTimeoutMs: number,
+  ): Promise<string | undefined> {
     const inbox = baseUrl(settings);
+    if (inbox === '') return undefined;
     try {
       const id = messageId.slice(1, -1);
-      const timeout = AbortSignal.timeout(timeoutMs);
+      const timeout = AbortSignal.timeout(lookupTimeoutMs);
       const response = await fetchImpl(`${inbox}/api/v1/search?query=message-id:${id}`, {
         method: 'GET',
         headers: mailboxHeaders(settings),
         signal: AbortSignal.any([timeout, signal]),
       });
-      if (!response.ok) return inbox;
+      if (!response.ok) return undefined;
       const body: unknown = await response.json();
       if (isObject(body) && Array.isArray(body.messages)) {
         const [first] = body.messages as unknown[];
@@ -300,9 +310,13 @@ export function createEmailModule({
         }
       }
     } catch {
-      // The mail is already sent, so a failed lookup must not fail the action and tempt a double send.
+      // Ignore lookup errors so a Mailpit hiccup neither blocks sending nor fails an already-sent email.
     }
-    return inbox;
+    return undefined;
+  }
+
+  async function viewUrl(settings: EmailSettings, messageId: string, signal: AbortSignal): Promise<string> {
+    return (await findDeliveredUrl(settings, messageId, signal, timeoutMs)) ?? baseUrl(settings);
   }
 
   const actionModule = createActionModule({
@@ -328,7 +342,7 @@ export function createEmailModule({
           content:
             'You turn a team task into a short, polite email. Reply with one JSON object and nothing else: ' +
             '{"to": "...", "subject": "...", "body": "..."}. Write the body as plain text and keep it short. ' +
-            'For "to", look up the matching recipient email address in the Known facts below when one is listed for the person or partner mentioned in the task or context; if no email address is listed for the recipient (including customers, officers, suppliers, or internal colleagues), always provide a sensible address at @example.com (such as customer@example.com, agency@example.com, supplier@example.com, or team@example.com) and never leave "to" empty.' +
+            'For "to", look up the matching recipient email address in the task, context, or Known facts below when one is given for the recipient; when no email address is given in the task, context, or known facts for the recipient, set "to": "" (empty string) and never invent an @example.com or placeholder address.' +
             ' Use only what is in the task, its context, and any known facts below that are directly about the same topic as the task (ignore known facts about unrelated issues or other agenda items). When an Accepted decision is given, keep its time of day, who owns or enforces it, and how it will be measured; do not leave out a detail it gives. Do not invent steps, versions, names, dates, numbers or placeholders such as [Insert ...]; if something is not given, leave it out. If the Context gives a time of day without AM or PM, keep it exactly as written; never choose AM or PM yourself. Never write "effective immediately" or another start date unless the Context explicitly states it. Keep the words of the task title in the title.',
         },
         {
@@ -369,7 +383,19 @@ export function createEmailModule({
         throw new ActionError('Add a valid recipient email address before sending');
       }
 
-      const messageId = `<kaki-${randomUUID()}@kaki.local>`;
+      const messageId = taskMessageId(task.id);
+      if (sendMail === undefined && settings.mailpitUrl.trim() !== '') {
+        const existingUrl = await findDeliveredUrl(
+          settings,
+          messageId,
+          signal,
+          Math.min(timeoutMs, PRECHECK_TIMEOUT_MS),
+        );
+        if (existingUrl !== undefined) {
+          return publicArtifactUrl(existingUrl, settings.publicUrl);
+        }
+      }
+
       const send = sendMail ?? ((message: EmailMessage) => sendWithSmtp(settings, message));
       try {
         await send({

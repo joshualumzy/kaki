@@ -278,7 +278,9 @@ describe('task flows', () => {
       draft: { ...draft, body: 'Please FAIL on purpose.' },
     });
     const failed = await waitForEvent(chef, isStatus(task.id, 'FAILED'), 'failure', 5_000);
-    expect(taskOf(failed).error).toMatch(/mail server.*Nothing was sent/i);
+    expect(taskOf(failed).error).toBe(
+      'Something went wrong with the mail server. Check the mail server before pressing Retry.',
+    );
 
     send(chef, {
       type: 'RETRY_ACTION',

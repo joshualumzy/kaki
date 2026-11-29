@@ -41,19 +41,38 @@ interface ActionModuleOptions {
 
 type TaskPatch = Parameters<TaskStore['transition']>[2];
 
-const CONNECTION_FAILURE = /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|fetch failed/i;
+const PRE_CONNECTION_FAILURE = /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH/i;
+const AMBIGUOUS_CONNECTION_FAILURE =
+  /ETIMEDOUT|ECONNRESET|UND_ERR_HEADERS_TIMEOUT|TimeoutError|timed out/i;
+
+function errorCodeOf(value: unknown): string {
+  if (!(value instanceof Error)) return '';
+  const { code } = value as Error & { code?: unknown };
+  return typeof code === 'string' ? code : '';
+}
 
 /** The error in plain words for a person; the raw detail goes to the log only. */
 export function plainReason(error: unknown, subject: string): string {
   const service = subject.replace(/^The /, 'the ');
   const raw = errorMessage(error);
-  const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : '';
-  if (CONNECTION_FAILURE.test(`${raw} ${cause}`)) {
+  const name = error instanceof Error ? error.name : '';
+  const code = errorCodeOf(error);
+  const causeError = error instanceof Error && error.cause instanceof Error ? error.cause : undefined;
+  const cause = causeError === undefined ? '' : causeError.message;
+  const causeName = causeError === undefined ? '' : causeError.name;
+  const causeCode = errorCodeOf(causeError);
+  const detail = `${raw} ${name} ${code} ${cause} ${causeName} ${causeCode}`;
+
+  if (PRE_CONNECTION_FAILURE.test(detail)) {
     console.warn(`kaki: could not reach ${service}: ${cause === '' ? raw : `${raw}: ${cause}`}`);
     return `Couldn't reach ${service}. Nothing was sent. Press Retry.`;
   }
+  if (AMBIGUOUS_CONNECTION_FAILURE.test(detail)) {
+    console.warn(`kaki: lost contact with ${service}: ${cause === '' ? raw : `${raw}: ${cause}`}`);
+    return `Lost contact with ${service} before it confirmed. Check ${service} before pressing Retry so it isn't sent twice.`;
+  }
   console.warn(`kaki: ${service} failed: ${raw}`);
-  return `Something went wrong with ${service}. Nothing was sent. Press Retry.`;
+  return `Something went wrong with ${service}. Check ${service} before pressing Retry.`;
 }
 
 /** What a send does, in words for the failure text on a card. */
