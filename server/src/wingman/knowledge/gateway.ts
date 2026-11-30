@@ -2,6 +2,7 @@ import {
   llmProviderKeyName,
   llmSlotsFromEnv,
   providerSettings,
+  redactSecrets,
   rejectOldLlmEnv,
 } from '../../services/llm';
 
@@ -124,6 +125,9 @@ async function postJson<T>(
   label: string,
   timeoutMs: number,
 ): Promise<T> {
+  // The configured keys must never ride out in an error message, whatever the gateway echoes back.
+  const redact = (text: string): string =>
+    redactSecrets(text, [config.apiKey, config.embedApiKey].filter((key): key is string => typeof key === 'string'));
   let response: Response;
   try {
     response = await fetch(`${config.baseUrl}${path}`, {
@@ -136,19 +140,20 @@ async function postJson<T>(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    throw new Error(`${label}: request to ${path} failed: ${error instanceof Error ? error.message : String(error)}`, {
-      cause: error,
-    });
+    throw new Error(
+      redact(`${label}: request to ${path} failed: ${error instanceof Error ? error.message : String(error)}`),
+      { cause: error },
+    );
   }
 
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`${label}: HTTP ${response.status} ${response.statusText}: ${text.slice(0, 500)}`);
+    throw new Error(`${label}: HTTP ${response.status} ${response.statusText}: ${redact(text).slice(0, 500)}`);
   }
   try {
     return JSON.parse(text) as T;
   } catch (error) {
-    throw new Error(`${label}: response was not JSON: ${text.slice(0, 200)}`, { cause: error });
+    throw new Error(`${label}: response was not JSON: ${redact(text).slice(0, 200)}`, { cause: error });
   }
 }
 

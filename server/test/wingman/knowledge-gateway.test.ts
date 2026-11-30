@@ -44,6 +44,26 @@ describe('embedding size setting', () => {
   });
 });
 
+describe('credential redaction', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the embedding key out of a failed embeddings request', async () => {
+    const key = 'plain-embed-secret-99';
+    vi.stubGlobal('fetch', async () =>
+      new Response(`{"error":{"message":"Invalid API key provided: ${key}"}}`, { status: 401 }));
+    const config = gatewayConfigFromEnv({ ...baseEnv, SOCLAAS_LLM_API_KEY: key });
+
+    const error = await embedTexts(config, ['hello']).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(Error);
+    expect(String((error as Error).message)).toContain('HTTP 401');
+    expect(String((error as Error).message)).not.toContain(key);
+  });
+});
+
 describe('gateway provider and optional embedding resolution', () => {
   afterEach(() => vi.unstubAllGlobals());
 

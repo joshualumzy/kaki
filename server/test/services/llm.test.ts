@@ -8,6 +8,7 @@ import {
   llmSlotsFromEnv,
   parseJsonReply,
   providerSettings,
+  redactSecrets,
   requiredLlmSecrets,
   serverSentData,
   smartLlmFromEnv,
@@ -272,6 +273,85 @@ describe('OpenAI-compatible LLM client', () => {
         KAKI_LLM_BACKUP: 'none',
       }),
     ).not.toThrow();
+  });
+});
+
+describe('credential redaction', () => {
+  const key = 'sk-fake-provider-key-123';
+  const rejectedBody = `{"error":{"message":"Invalid API key provided: ${key}"}}`;
+
+  it('keeps the configured key out of a failed chat completion', async () => {
+    const llm = createOpenAiLlm({
+      baseUrl: 'https://gateway.example',
+      apiKey: key,
+      model: 'm',
+      fetchImpl: async () => new Response(rejectedBody, { status: 401 }),
+    });
+
+    const error = await llm.complete([]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmError);
+    expect(String((error as Error).message)).toContain('HTTP 401');
+    expect(String((error as Error).message)).not.toContain(key);
+  });
+
+  it('keeps the configured key out of a failed stream request', async () => {
+    const llm = createOpenAiLlm({
+      baseUrl: 'https://gateway.example',
+      apiKey: key,
+      model: 'm',
+      fetchImpl: async () => new Response(rejectedBody, { status: 401 }),
+    });
+
+    const error = await collect(llm.stream!([])).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmError);
+    expect(String((error as Error).message)).toContain('HTTP 401');
+    expect(String((error as Error).message)).not.toContain(key);
+  });
+
+  it('keeps the key out of the fallback warning when the primary rejects the key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', async (url: unknown) =>
+      String(url).startsWith('https://secret-primary.example')
+        ? new Response(rejectedBody, { status: 401 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })),
+    );
+    try {
+      const llm = llmFromEnv({
+        KAKI_LLM_MAIN: 'soclaas',
+        KAKI_LLM_BACKUP: 'deepseek',
+        SOCLAAS_LLM_BASE_URL: 'https://secret-primary.example/v1',
+        SOCLAAS_LLM_API_KEY: key,
+        SOCLAAS_LLM_MODEL: 'primary-model',
+        DEEPSEEK_LLM_BASE_URL: 'https://fallback.example/v1',
+        FEIFEI_DEEPSEEK_API_KEY: 'fallback-key',
+        DEEPSEEK_LLM_MODEL: 'fallback-model',
+      })!;
+
+      expect(await llm.complete([])).toBe('ok');
+      const warning = warn.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(warning).toContain('HTTP 401');
+      expect(warning).not.toContain(key);
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
+    }
+  });
+
+  it('redacts configured keys, sk-shaped tokens and Bearer tokens', () => {
+    expect(redactSecrets('Invalid key sk-live-abcdef1234 for Bearer tok_abc', ['configured-secret'])).toBe(
+      'Invalid key [redacted] for Bearer [redacted]',
+    );
+    expect(redactSecrets('Echo: configured-secret and plain-secret', ['configured-secret'])).toBe(
+      'Echo: [redacted] and plain-secret',
+    );
   });
 });
 

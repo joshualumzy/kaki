@@ -1,4 +1,5 @@
 import { errorMessage, isObject } from '@kaki/shared';
+import { createHash } from 'node:crypto';
 import { createTransport, type Transporter } from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import type { ChatMessage, LlmClient } from '../services/llm';
@@ -15,6 +16,24 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const PRECHECK_TIMEOUT_MS = 2_000;
 
 const CONFIG_MESSAGE = 'Email is not connected for this workspace.';
+
+/**
+ * The deterministic message-id for one outgoing draft: a short hash of the draft itself (to,
+ * subject, body) is folded in, so a blind retry of the same draft keeps the same id (the Mailpit
+ * precheck still dedupes it) while an edited draft gets a fresh id and is really sent.
+ */
+export function taskMessageId(
+  taskId: string,
+  draft: { target: string; subject: string; body: string } | undefined,
+): string {
+  const safeId = taskId.replace(/[^a-zA-Z0-9._-]/g, '');
+  if (draft === undefined) return `<kaki-${safeId}@kaki.local>`;
+  const hash = createHash('sha256')
+    .update(`${draft.target}\n${draft.subject}\n${draft.body}`)
+    .digest('hex')
+    .slice(0, 8);
+  return `<kaki-${safeId}-${hash}@kaki.local>`;
+}
 
 /** Where email goes: Mailpit's SMTP server, the sender address and the Mailpit web URL. */
 export interface EmailSettings {
@@ -281,10 +300,6 @@ export function createEmailModule({
     return transport.sendMail(message);
   }
 
-  function taskMessageId(taskId: string): string {
-    return `<kaki-${taskId.replace(/[^a-zA-Z0-9._-]/g, '')}@kaki.local>`;
-  }
-
   async function findDeliveredUrl(
     settings: EmailSettings,
     messageId: string,
@@ -383,7 +398,7 @@ export function createEmailModule({
         throw new ActionError('Add a valid recipient email address before sending');
       }
 
-      const messageId = taskMessageId(task.id);
+      const messageId = taskMessageId(task.id, draft);
       if (sendMail === undefined && settings.mailpitUrl.trim() !== '') {
         const existingUrl = await findDeliveredUrl(
           settings,

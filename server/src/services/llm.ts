@@ -93,9 +93,30 @@ export function reasoningControlFromEnv(raw: string | undefined, name: string): 
   }
 }
 
+/** Text shaped like an OpenAI-style key (`sk-...`, long enough to be a real secret). */
+const KEY_SHAPED = /\bsk-[A-Za-z0-9_-]{4,}/g;
+
+/** A `Bearer <token>` authorization value, however the provider echoes it back. */
+const BEARER_TOKEN = /\bBearer\s+\S+/gi;
+
+/**
+ * Remove configured API keys and key-shaped text (`sk-...`, `Bearer <token>`) from a message so a
+ * provider error body can never carry a credential into a thrown error, a log or a task card.
+ * A literal key is only removed whole: real API keys are long strings, and dropping a short
+ * placeholder (a single letter in a test key) would garble ordinary error text instead.
+ */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  let redacted = text;
+  for (const secret of secrets) {
+    if (secret.trim().length < 8) continue;
+    redacted = redacted.split(secret).join('[redacted]');
+  }
+  return redacted.replace(KEY_SHAPED, '[redacted]').replace(BEARER_TOKEN, 'Bearer [redacted]');
+}
+
 /** The single warning logged when the fallback takes over; it never includes URLs, keys or headers. */
 function fallbackWarning(primaryModel: string, error: unknown, fallbackModel: string): string {
-  const detail = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+  const detail = redactSecrets(error instanceof Error ? error.message : String(error), []).slice(0, 200);
   return `[llm-fallback] primary ${primaryModel} failed: ${detail}; using ${fallbackModel}`;
 }
 
@@ -206,6 +227,8 @@ export function createOpenAiLlm({
   reasoningControl,
 }: OpenAiLlmOptions): OpenAiLlm {
   const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  // A provider or proxy can echo the supplied key back in an error body; it must never leave here.
+  const redact = (text: string): string => redactSecrets(text, [apiKey]);
   const controlReasoning = reasoningControl ?? /deepseek/i.test(model);
   // Not every OpenAI-compatible model accepts response_format; stop sending it once one refuses.
   let jsonModeSupported = true;
@@ -222,7 +245,7 @@ export function createOpenAiLlm({
       });
     } catch (error) {
       const reason = failureReason() ?? String(error);
-      throw new LlmError(`LLM request failed: ${reason}`, { cause: error });
+      throw new LlmError(`LLM request failed: ${redact(reason)}`, { cause: error });
     }
   }
 
@@ -258,7 +281,7 @@ export function createOpenAiLlm({
         signal,
         timeoutReason,
       );
-      let detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+      let detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
       if (responseFormat !== undefined && response.status === 400) {
         const refusedSchema =
           responseFormat.type === 'json_schema' && /response_format|json_schema|schema/i.test(detail);
@@ -270,17 +293,17 @@ export function createOpenAiLlm({
             signal,
             timeoutReason,
           );
-          detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+          detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
         }
         if (jsonModeSupported && response.status === 400 && detail.includes('response_format')) {
           jsonModeSupported = false;
           response = await post(fallbackRequest, signal, timeoutReason);
-          detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+          detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
         }
       }
 
       if (!response.ok) {
-        throw new LlmError(`LLM request failed with HTTP ${response.status}: ${detail}`);
+        throw new LlmError(`LLM request failed with HTTP ${response.status}: ${redact(detail)}`);
       }
 
       let body: unknown;
@@ -341,8 +364,8 @@ export function createOpenAiLlm({
         armDeadline(firstChunkMs, `the first chunk did not arrive within ${firstChunkMs} ms`);
         const response = await post(request, signal, () => (deadline.signal.aborted ? deadlineReason : undefined));
         if (!response.ok) {
-          const detail = (await response.text().catch(() => '')).slice(0, 200);
-          throw new LlmError(`LLM request failed with HTTP ${response.status}: ${detail}`);
+          const detail = redact(await response.text().catch(() => '')).slice(0, 200);
+          throw new LlmError(`LLM request failed with HTTP ${response.status}: ${redact(detail)}`);
         }
         if (response.body === null) throw new LlmError('LLM reply has no body');
 
@@ -374,7 +397,7 @@ export function createOpenAiLlm({
             continue; // a keep-alive or a partial line the gateway garbled: skip it
           }
           const streamError = streamErrorOf(piece);
-          if (streamError !== undefined) throw new LlmError(`LLM stream error: ${streamError}`);
+          if (streamError !== undefined) throw new LlmError(`LLM stream error: ${redact(streamError)}`);
           const delta = deltaOf(piece);
           if (delta === undefined) continue;
           if (delta.finishReason !== undefined) finishReason = delta.finishReason;
@@ -396,7 +419,7 @@ export function createOpenAiLlm({
         // The caller stopping the stream is not a failure; anything else is.
         if (options.signal?.aborted === true) return;
         const reason = deadline.signal.aborted && deadlineReason !== undefined ? deadlineReason : String(error);
-        throw new LlmError(`LLM stream failed: ${reason}`, { cause: error });
+        throw new LlmError(`LLM stream failed: ${redact(reason)}`, { cause: error });
       } finally {
         clearDeadline();
         clearTimeout(overallTimer);
