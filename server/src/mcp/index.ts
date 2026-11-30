@@ -19,6 +19,7 @@ export {
   createFakeMcpRuntime,
   createGuardedMcpFetch,
   createMcpRuntime,
+  defaultMcpRuntime,
   isReadOnlyMcpTool,
   McpRuntimeError,
   type FakeMcpRuntime,

@@ -171,3 +171,104 @@ describe('earlier topic cards', () => {
     expect(screen.queryByRole('button', { name: /Review/ })).toBeNull();
   });
 });
+
+describe('MCP approval card UI', () => {
+  it('shows the specific MCP label on the Do it for me button and card header', () => {
+    const dispatchedMcp: Task = {
+      ...task,
+      id: 'task-mcp-dispatch',
+      status: 'DISPATCHED',
+      actionKind: 'mcp_tool',
+      draft: undefined,
+      mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear: Create Issue' },
+      fit: {
+        status: 'ready',
+        kind: 'mcp_tool',
+        mcpServer: 'linear',
+        mcpTool: 'create_issue',
+        mcpLabel: 'Linear: Create Issue',
+        reason: 'Creates the Linear issue.',
+      },
+    };
+    mockTasks([dispatchedMcp]);
+
+    render(<ActiveRoleCards role="operations_director" viewer={{ name: 'Joshua' }} />);
+
+    expect(screen.getByText('Task · Linear: Create Issue')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Do it for me (Linear: Create Issue)' }),
+    ).toBeTruthy();
+  });
+
+  it('renders Tool, Summary, and monospace Arguments (JSON) for mcp_tool drafts before Approve', () => {
+    const sendSpy = vi.fn();
+    const mcpDraftTask: Task = {
+      ...task,
+      id: 'task-mcp-draft',
+      status: 'DRAFT_READY',
+      actionKind: 'mcp_tool',
+      mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear: Create Issue' },
+      draft: {
+        target: 'linear/create_issue',
+        subject: 'Create Linear issue for printer jam',
+        body: '{\n  "title": "Printer jam"\n}',
+      },
+    };
+    mocks.useScenario.mockReturnValue(scenario);
+    mocks.useKaki.mockReturnValue({
+      events: [],
+      tasks: new Map([[mcpDraftTask.id, mcpDraftTask]]),
+      connected: true,
+      rejections: [],
+      rejection: null,
+      send: sendSpy,
+    });
+
+    render(<ActiveRoleCards role="operations_director" viewer={{ name: 'Joshua' }} />);
+
+    expect(screen.getByText('Task · Linear: Create Issue')).toBeTruthy();
+    const toolInput = screen.getByLabelText('Tool') as HTMLInputElement;
+    expect(toolInput.value).toBe('linear/create_issue');
+    expect(toolInput.readOnly).toBe(true);
+    expect(screen.getByText('Summary: Create Linear issue for printer jam')).toBeTruthy();
+
+    const argsTextarea = screen.getByLabelText('Arguments (JSON)') as HTMLTextAreaElement;
+    expect(argsTextarea.value).toBe('{\n  "title": "Printer jam"\n}');
+    expect(argsTextarea.style.fontFamily).toBe('var(--font-mono)');
+
+    fireEvent.change(argsTextarea, { target: { value: '{\n  "title": "Updated jam"\n}' } });
+    fireEvent.click(screen.getByRole('button', { name: /Approve/i }));
+    expect(sendSpy).toHaveBeenCalledWith({
+      type: 'APPROVE_ACTION',
+      taskId: 'task-mcp-draft',
+      draft: {
+        target: 'linear/create_issue',
+        subject: 'Create Linear issue for printer jam',
+        body: '{\n  "title": "Updated jam"\n}',
+      },
+    });
+  });
+
+  it('renders COMPLETED with empty artifactUrl cleanly without a broken link', () => {
+    const completedNoLink: Task = {
+      ...task,
+      id: 'task-mcp-done',
+      status: 'COMPLETED',
+      actionKind: 'mcp_tool',
+      mcpTarget: { server: 'ops', tool: 'trigger_sync', label: 'Ops Sync' },
+      artifactUrl: '',
+      draft: {
+        target: 'ops/trigger_sync',
+        subject: 'Trigger sync',
+        body: '{"scope":"menu"}',
+      },
+    };
+    mockTasks([completedNoLink]);
+
+    render(<ActiveRoleCards role="operations_director" viewer={{ name: 'Joshua' }} />);
+
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText('✓ Completed in Ops Sync.')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+});

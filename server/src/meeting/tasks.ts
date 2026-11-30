@@ -313,7 +313,15 @@ export function createTaskStore({
       delete next.mcpTarget;
     } else {
       next.actionKind = fit.kind;
-      if (fit.kind !== 'mcp_tool') delete next.mcpTarget;
+      if (fit.kind === 'mcp_tool' && fit.mcpServer !== undefined && fit.mcpTool !== undefined) {
+        next.mcpTarget = {
+          server: fit.mcpServer,
+          tool: fit.mcpTool,
+          ...(fit.mcpLabel === undefined ? {} : { label: fit.mcpLabel }),
+        };
+      } else {
+        delete next.mcpTarget;
+      }
     }
     tasks.set(id, next);
     publishTask(next);

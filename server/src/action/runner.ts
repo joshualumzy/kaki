@@ -12,10 +12,27 @@ export class ActionError extends Error {
   }
 }
 
+const MAX_ACTION_TRANSCRIPT_LINES = 200;
+
+/** One finished transcript line captured while the meeting runs, for grounding MCP action drafts. */
+export interface ActionTranscriptLine {
+  speaker: string;
+  text: string;
+  timestamp: string;
+}
+
+/** Extra runtime context passed to action modules during draft and run. */
+export interface ActionRunContext {
+  workspaceId: string;
+  transcript: readonly ActionTranscriptLine[];
+}
+
 /** What one action module supplies: how to draft it and how to run the approved draft. */
 interface ActionModuleOptions {
   name: string;
   kind: ActionKind;
+  /** Whether to append the prose Kaki attribution footer before running; defaults to true. */
+  appendFooter?: boolean;
   /**
    * Why this tool cannot run for this workspace, when its connection is absent. A function reads
    * the workspace's tools; a string is the fixed reason used by tests and the sample.
@@ -28,6 +45,7 @@ interface ActionModuleOptions {
     visitorName?: string,
     memory?: readonly MeetingMemoryEntry[],
     tools?: WorkspaceTools,
+    context?: ActionRunContext,
   ): Promise<ActionDraft>;
   run(
     task: Task,
@@ -36,6 +54,7 @@ interface ActionModuleOptions {
     visitorName: string | undefined,
     tools: WorkspaceTools | undefined,
     meetingId: string,
+    context?: ActionRunContext,
   ): Promise<string>;
 }
 
@@ -114,22 +133,39 @@ export function factsForTask(
 }
 
 /** Create a module that drafts on claim, runs on approval and records the result or failure. */
-export function createActionModule({ name, kind, unconfiguredReason, draft, run }: ActionModuleOptions): KakiModule {
+export function createActionModule({
+  name,
+  kind,
+  appendFooter = true,
+  unconfiguredReason,
+  draft,
+  run,
+}: ActionModuleOptions): KakiModule {
   return {
     name,
     start(ctx: KakiContext) {
       const { hub, tasks, activeScenario, memory, draftOnly } = ctx;
       const shutdown = new AbortController();
       let stopped = false;
+      let transcript: ActionTranscriptLine[] = [];
       const visitorNameByRole = new Map<string, string>();
       const warnedNoSourceTime = new Set<string>();
 
       const unsubscribeHub = hub.subscribe((event) => {
         if (event.type === 'MEETING_RESET') {
+          transcript = [];
           visitorNameByRole.clear();
           return;
         }
         if (event.type === 'TRANSCRIPT_CHUNK') {
+          transcript = [
+            ...transcript,
+            {
+              speaker: event.payload.speaker,
+              text: event.payload.text,
+              timestamp: event.payload.timestamp,
+            },
+          ].slice(-MAX_ACTION_TRANSCRIPT_LINES);
           const match = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(event.payload.speaker.trim());
           if (match !== null) {
             const speakerName = match[1]!.trim();
@@ -217,7 +253,15 @@ export function createActionModule({ name, kind, unconfiguredReason, draft, run 
           }
           let result: ActionDraft;
           try {
-            result = await draft(task, shutdown.signal, activeScenario(), visitorFor(task), memory, tools);
+            result = await draft(
+              task,
+              shutdown.signal,
+              activeScenario(),
+              visitorFor(task),
+              memory,
+              tools,
+              { workspaceId: ctx.workspaceId(), transcript },
+            );
           } catch (error) {
             fail(task, draftFailureMessage(error), error);
             return;
@@ -254,9 +298,9 @@ export function createActionModule({ name, kind, unconfiguredReason, draft, run 
             warnedNoSourceTime.add(task.id);
             console.warn(`[action] card ${task.id} has no source time`);
           }
-          // Every artifact ends with who it is for and which meeting approved it.
+          // Prose artifacts end with who they are for and which meeting approved them; JSON MCP tool bodies stay pure JSON.
           const runnable =
-            draft === undefined
+            draft === undefined || !appendFooter
               ? task
               : {
                   ...task,
@@ -278,6 +322,7 @@ export function createActionModule({ name, kind, unconfiguredReason, draft, run 
               visitorFor(task),
               tools,
               ctx.meetingId(),
+              { workspaceId: ctx.workspaceId(), transcript },
             );
           } catch (error) {
             fail(task, sendFailureMessage(error, kind), error);

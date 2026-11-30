@@ -6,15 +6,17 @@ import {
   type Task,
 } from '@kaki/shared';
 import type { KakiContext, KakiModule } from '../core/modules';
+import { defaultMcpRuntime, type McpDiscoveredTool, type McpRuntime } from '../mcp';
 import type { ChatMessage, LlmClient } from '../services/llm';
 import type { WorkspaceTools } from '../workspace/tools';
 import { parseDraftObject } from './draft';
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-/** Options for the fit check; tests inject a fake model. */
+/** Options for the fit check; tests inject a fake model or MCP runtime. */
 export interface FitModuleOptions {
   llm?: LlmClient;
+  mcp?: McpRuntime;
   timeoutMs?: number;
 }
 
@@ -58,18 +60,33 @@ export function asksForSecrets(task: Pick<Task, 'title' | 'context'>): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-function fitPrompt(task: Task, connected: readonly ActionKind[]): ChatMessage[] {
-  const options = connected.map((kind) => `- "${kind}": ${TOOL_MEANING[kind]}`).join('\n');
+function mcpOptionKey(tool: Pick<McpDiscoveredTool, 'server' | 'name'>): string {
+  return `mcp:${tool.server}/${tool.name}`;
+}
+
+function fitPrompt(
+  task: Task,
+  connected: readonly ActionKind[],
+  mcpTools: readonly McpDiscoveredTool[],
+): ChatMessage[] {
+  const builtInOptions = connected.map((kind) => `- "${kind}": ${TOOL_MEANING[kind]}`);
+  const mcpOptions = mcpTools.map((tool) => {
+    const detail =
+      tool.description !== '' ? tool.description : `${tool.label} (connected MCP action tool)`;
+    return `- "${mcpOptionKey(tool)}": ${detail}`;
+  });
+  const options = [...builtInOptions, ...mcpOptions].join('\n');
   return [
     {
       role: 'system',
       content:
         'You decide whether a connected team tool really fits a to-do, from its meaning. ' +
-        'Reply with one JSON object and nothing else: {"kind": <tool kind or "none">, "reason": "<one short sentence>"}. ' +
+        'Reply with one JSON object and nothing else: {"kind": <tool option or "none">, "reason": "<one short sentence>"}. ' +
         `The connected tools are:\n${options}\n` +
         'Choose a tool only when the to-do deliverable is a thing that tool makes: a message or announcement -> mattermost_post; ' +
         'a bug, feature or work item -> gitea_issue; a page or document update -> wiki_page; ' +
-        'a task that is literally to email someone -> email; setting up a meeting with someone -> calendar_event. ' +
+        'a task that is literally to email someone -> email; setting up a meeting with someone -> calendar_event; ' +
+        'an action in a connected MCP tool -> its exact "mcp:<server>/<tool>" key when the deliverable matches what that tool creates or updates. ' +
         'Choose "none" for vague ideas ("think about pricing"), offline or judgement work ("call the supplier", "decide the budget"), ' +
         'or any to-do that is not a deliverable one of these tools makes. Never choose a tool for passwords, tokens, ' +
         'keys, environment files or other credentials. Do not invent a fit; "none" is the common answer.',
@@ -82,13 +99,29 @@ function fitPrompt(task: Task, connected: readonly ActionKind[]): ChatMessage[] 
 }
 
 /** Parse the model's one JSON object into a fit, or undefined when it is unusable. */
-function parseFit(reply: string, connected: readonly ActionKind[]): ActionFit | undefined {
+function parseFit(
+  reply: string,
+  connected: readonly ActionKind[],
+  mcpTools: readonly McpDiscoveredTool[],
+): ActionFit | undefined {
   const value = parseDraftObject(reply);
   if (value === undefined) return undefined;
   const reason = typeof value.reason === 'string' ? value.reason.trim() : '';
   if (reason === '') return undefined;
   const raw = typeof value.kind === 'string' ? value.kind.trim() : 'none';
   if (raw === 'none' || raw === '') return { status: 'none', reason };
+  if (raw.startsWith('mcp:')) {
+    const match = mcpTools.find((tool) => mcpOptionKey(tool) === raw);
+    if (match === undefined) return undefined;
+    return {
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: match.server,
+      mcpTool: match.name,
+      mcpLabel: match.label,
+      reason,
+    };
+  }
   if (!isActionKind(raw) || !connected.includes(raw)) return undefined;
   return { status: 'ready', kind: raw, reason };
 }
@@ -96,17 +129,32 @@ function parseFit(reply: string, connected: readonly ActionKind[]): ActionFit | 
 /** Judge the fit with the model; a failure is a visible state, never a silent "no fit". */
 async function judgeFit(
   task: Task,
+  workspaceId: string,
   tools: WorkspaceTools | undefined,
   llm: LlmClient | undefined,
+  mcp: McpRuntime,
   timeoutMs: number,
 ): Promise<ActionFit> {
-  const connected = connectedKinds(tools);
-  if (connected.length === 0) {
-    return { status: 'none', reason: 'No connected tool can do this.' };
-  }
   if (asksForSecrets(task)) {
     console.warn(`kaki action-fit: blocked a to-do that carries credentials: "${task.title}"`);
     return { status: 'none', reason: 'Kaki will not put passwords or tokens in a draft.' };
+  }
+  const connected = connectedKinds(tools);
+  let mcpTools: McpDiscoveredTool[] = [];
+  try {
+    const discovered = await mcp.listTools(workspaceId, tools);
+    mcpTools = discovered.filter((tool) => !tool.readOnly);
+  } catch (error) {
+    if (connected.length === 0) {
+      return {
+        status: 'error',
+        reason: `Kaki could not read this workspace's MCP tools: ${errorMessage(error)}`,
+      };
+    }
+    console.warn(`kaki action-fit: could not list MCP tools for workspace ${workspaceId}`, error);
+  }
+  if (connected.length === 0 && mcpTools.length === 0) {
+    return { status: 'none', reason: 'No connected tool can do this.' };
   }
   if (llm === undefined) {
     return {
@@ -115,12 +163,12 @@ async function judgeFit(
     };
   }
   try {
-    const reply = await llm.complete(fitPrompt(task, connected), {
+    const reply = await llm.complete(fitPrompt(task, connected, mcpTools), {
       json: true,
       signal: AbortSignal.timeout(timeoutMs),
       temperature: 0,
     });
-    const fit = parseFit(reply, connected);
+    const fit = parseFit(reply, connected, mcpTools);
     if (fit === undefined) {
       return {
         status: 'error',
@@ -140,7 +188,11 @@ async function judgeFit(
  * Checks each to-do once, as soon as it is suggested, and caches the judgement on the task. A
  * connected tool that fits becomes the task's action kind; anything else stays a manual to-do.
  */
-export function createFitModule({ llm, timeoutMs = DEFAULT_TIMEOUT_MS }: FitModuleOptions = {}): KakiModule {
+export function createFitModule({
+  llm,
+  mcp = defaultMcpRuntime,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+}: FitModuleOptions = {}): KakiModule {
   return {
     name: 'action-fit',
     start(ctx: KakiContext) {
@@ -170,7 +222,7 @@ export function createFitModule({ llm, timeoutMs = DEFAULT_TIMEOUT_MS }: FitModu
             );
             return;
           }
-          const fit = await judgeFit(task, tools, llm, timeoutMs);
+          const fit = await judgeFit(task, ctx.workspaceId(), tools, llm, mcp, timeoutMs);
           if (!stopped) ctx.tasks.setActionFit(task.id, fit, expected);
         })()
           .catch((error: unknown) => {

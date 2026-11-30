@@ -1,6 +1,6 @@
 import type { Task } from '@kaki/shared';
 import { describe, expect, it } from 'vitest';
-import { artifactLinkText, taskStatusText } from './taskLabels';
+import { artifactLinkText, mcpTaskLabel, taskStatusText } from './taskLabels';
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -56,5 +56,24 @@ describe('artifactLinkText', () => {
 
   it('falls back to a generic artifact label', () => {
     expect(artifactLinkText(task())).toBe('Open live artifact ↗');
+  });
+
+  it('resolves mcpTaskLabel from mcpTarget.label, then fit.mcpLabel, then MCP', () => {
+    expect(
+      mcpTaskLabel(
+        task({
+          mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear Target' },
+          fit: { status: 'ready', kind: 'mcp_tool', mcpLabel: 'Linear Fit', reason: 'Fits.' },
+        }),
+      ),
+    ).toBe('Linear Target');
+    expect(
+      mcpTaskLabel(
+        task({
+          fit: { status: 'ready', kind: 'mcp_tool', mcpLabel: 'Linear Fit', reason: 'Fits.' },
+        }),
+      ),
+    ).toBe('Linear Fit');
+    expect(mcpTaskLabel(task({ actionKind: 'mcp_tool' }))).toBe('MCP');
   });
 });

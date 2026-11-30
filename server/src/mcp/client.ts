@@ -530,7 +530,7 @@ function formatProbeDetail(serverName: string, tools: readonly McpDiscoveredTool
 
 /** Build the production MCP runtime backed by `@modelcontextprotocol/sdk` over stdio and Streamable HTTP. */
 export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
-  const env = options.env ?? process.env;
+  const currentEnv = (): NodeJS.ProcessEnv => options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const lookupHost =
     options.lookupHost !== undefined
@@ -546,12 +546,15 @@ export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
     if (options.transportFactory !== undefined) {
       return options.transportFactory(config);
     }
-    return defaultTransportFor(config, { env, fetchImpl, lookupHost });
+    return defaultTransportFor(config, { env: currentEnv(), fetchImpl, lookupHost });
   }
 
   return {
     async listTools(workspaceId, tools) {
-      const servers = await resolveWorkspaceMcpServers(workspaceId, tools, options);
+      const servers = await resolveWorkspaceMcpServers(workspaceId, tools, {
+        ...options,
+        env: currentEnv(),
+      });
       if (servers.length === 0) return [];
 
       const results = await Promise.all(
@@ -578,7 +581,10 @@ export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
         throw new McpRuntimeError('MCP tool call requires non-empty server and tool names.');
       }
 
-      const servers = await resolveWorkspaceMcpServers(workspaceId, callOptions?.tools, options);
+      const servers = await resolveWorkspaceMcpServers(workspaceId, callOptions?.tools, {
+        ...options,
+        env: currentEnv(),
+      });
       const server = servers.find((candidate) => candidate.name === serverName);
       if (server === undefined) {
         throw new McpRuntimeError(
@@ -604,7 +610,7 @@ export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
     async probeHttpServer(settings, token, signal) {
       let config: McpServerConfig;
       try {
-        config = httpServerConfigFromSettings(settings, token, env);
+        config = httpServerConfigFromSettings(settings, token, currentEnv());
       } catch (error) {
         if (error instanceof McpConfigError) {
           return probeFailed('not configured', error.message);
@@ -623,6 +629,9 @@ export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
     },
   };
 }
+
+/** Shared production MCP runtime reading live `process.env` per call. */
+export const defaultMcpRuntime: McpRuntime = createMcpRuntime();
 
 /** Return value accepted from a fake MCP tool handler in tests. */
 export interface FakeMcpToolOutput {

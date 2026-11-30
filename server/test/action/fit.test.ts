@@ -5,6 +5,7 @@ import { createActionModule } from '../../src/action/runner';
 import { roleAudience } from '../../src/core/audience';
 import type { Hub } from '../../src/core/hub';
 import type { KakiContext } from '../../src/core/modules';
+import { createFakeMcpRuntime, type McpRuntime } from '../../src/mcp';
 import { createFakeLlm, LlmError } from '../../src/services/llm';
 import { createTaskStore, type TaskStore } from '../../src/meeting/tasks';
 import { SAMPLE_WORKSPACE_ID } from '../../src/workspace/constants';
@@ -40,6 +41,7 @@ const allTools: WorkspaceTools = {
 
 function setup(options: {
   tools?: WorkspaceTools;
+  mcp?: McpRuntime;
   reply?: () => string | Promise<string>;
   fail?: boolean;
   workspaceId?: string;
@@ -57,6 +59,7 @@ function setup(options: {
       : options.reply === undefined
         ? undefined
         : createFakeLlm(options.reply);
+  const mcp = options.mcp ?? createFakeMcpRuntime();
   const context = {
     hub,
     tasks,
@@ -66,7 +69,7 @@ function setup(options: {
     ...(options.tools === undefined ? {} : { tools: async () => options.tools! }),
     meetingKind: () => options.meetingKind ?? 'real',
   } as KakiContext;
-  const stop = createFitModule({ llm, timeoutMs: 500 }).start(context);
+  const stop = createFitModule({ llm, mcp, timeoutMs: 500 }).start(context);
   if (stop !== undefined) stops.push(stop);
   return Object.assign(tasks, { llm });
 }
@@ -241,5 +244,78 @@ describe('action fit', () => {
       'email',
       'calendar_event',
     ]);
+  });
+
+  it('offers only write-capable MCP tools in fitPrompt and stamps mcpTarget when chosen', async () => {
+    const mcp = createFakeMcpRuntime({
+      tools: [
+        {
+          server: 'linear',
+          name: 'search_issues',
+          description: 'Search Linear issues.',
+          annotations: { readOnlyHint: true },
+        },
+        {
+          server: 'linear',
+          name: 'create_issue',
+          label: 'Linear: Create Issue',
+          description: 'Create a new Linear issue.',
+          annotations: { readOnlyHint: false },
+        },
+      ],
+    });
+    const tasks = setup({
+      tools: { readOnly: false },
+      mcp,
+      reply: () =>
+        JSON.stringify({
+          kind: 'mcp:linear/create_issue',
+          reason: 'Creates the Linear work item.',
+        }),
+    });
+    const task = suggest(tasks, 'File a Linear issue for receipt roll jam', 'Printer jams at roll end.');
+
+    const judged = await ready(tasks, task.id);
+
+    expect(judged.fit).toEqual({
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      mcpLabel: 'Linear: Create Issue',
+      reason: 'Creates the Linear work item.',
+    });
+    expect(judged.actionKind).toBe('mcp_tool');
+    expect(judged.mcpTarget).toEqual({
+      server: 'linear',
+      tool: 'create_issue',
+      label: 'Linear: Create Issue',
+    });
+
+    const promptText = tasks.llm?.calls[0]?.map((message) => message.content).join('\n') ?? '';
+    expect(promptText).toContain('"mcp:linear/create_issue": Create a new Linear issue.');
+    expect(promptText).not.toContain('search_issues');
+  });
+
+  it('blocks credential tasks before calling MCP or LLM even when MCP write tools exist', async () => {
+    const listSpy = vi.fn(async () => []);
+    const mcp: McpRuntime = {
+      listTools: listSpy,
+      callTool: vi.fn(),
+      probeHttpServer: vi.fn(),
+    };
+    const tasks = setup({
+      tools: { readOnly: false },
+      mcp,
+      reply: () => JSON.stringify({ kind: 'mcp:linear/create_issue', reason: 'Issue.' }),
+    });
+    const task = suggest(tasks, 'Save API key in Linear', 'The secret key is sk-live-12345.');
+
+    const judged = await ready(tasks, task.id);
+
+    expect(judged.fit?.status).toBe('none');
+    expect(judged.fit?.reason).toMatch(/passwords or tokens/i);
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(tasks.llm?.calls).toHaveLength(0);
   });
 });

@@ -131,7 +131,7 @@ export function taskDockSection(
     case 'RUNNING':
       return 'needs-you-now';
     case 'SYNCED':
-      if (task.artifactUrl === undefined) return 'action-board';
+      if (task.artifactUrl === undefined || task.artifactUrl.trim() === '') return 'action-board';
       if (context.meetingEnded) return 'action-board';
       if (
         context.currentAgendaTitle !== undefined &&
