@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ensureKnowledgeSchema,
+  fetchGiteaIssues,
+  fetchMattermostThreads,
   giteaChunk,
   indexMeetingRecord,
   mailChunk,
@@ -188,5 +190,114 @@ describe('FTS-only indexing without embeddings', () => {
     );
     const wikiInsert = calls2.find((call) => /INSERT INTO knowledge_chunks/i.test(call.sql));
     expect(wikiInsert!.values?.[5]).toBeNull();
+  });
+});
+
+describe('tool pagination', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function jsonResponse(body: unknown): Response {
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
+
+  function giteaIssue(number: number) {
+    return { number, title: `Issue ${number}`, state: 'open', body: 'Body', labels: [] };
+  }
+
+  const giteaSettings = { url: 'http://gitea.test', token: 't', owner: 'kopitiam', repo: 'kopitiam-pos' };
+
+  it('pages Gitea issues until a short page and indexes past the first 100', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      const page = Number(/page=(\d+)/.exec(url)![1]);
+      const size = page === 2 ? 30 : 100;
+      return jsonResponse(Array.from({ length: size }, (_, index) => giteaIssue((page - 1) * 100 + index + 1)));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const issues = await fetchGiteaIssues(giteaSettings);
+
+    expect(issues).toHaveLength(130);
+    expect(issues[0]!.number).toBe(1);
+    expect(issues[129]!.number).toBe(130);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]![0]).toContain('limit=100&page=1');
+    expect(fetchMock.mock.calls[1]![0]).toContain('limit=100&page=2');
+  });
+
+  it('stops Gitea issues at the 50-page safety cap with a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchMock = vi.fn(async () => jsonResponse(Array.from({ length: 100 }, (_, index) => giteaIssue(index + 1))));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const issues = await fetchGiteaIssues(giteaSettings);
+
+    expect(issues).toHaveLength(50 * 100);
+    expect(fetchMock).toHaveBeenCalledTimes(50);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/50-page safety cap/);
+    warn.mockRestore();
+  });
+
+  function mattermostPost(id: string, message: string) {
+    return { id, user_id: 'u1', message, create_at: 1 };
+  }
+
+  const mattermostSettings = { url: 'http://mattermost.test', token: 't', team: 'kopitiam', channel: 'kopitiam-launch' };
+
+  function mattermostFetch(pages: number, perPage: number) {
+    const fullPage = Array.from({ length: perPage }, (_, index) => mattermostPost(`p${index}`, `post ${index}`));
+    const lastSize = pages * perPage >= 2 * perPage ? 100 : 1;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/teams/name/')) return jsonResponse({ id: 'team1', name: 'kopitiam' });
+      if (url.includes('/posts?')) {
+        const page = Number(/[?&]page=(\d+)/.exec(url)![1]);
+        const isLast = page === pages - 1;
+        const posts = isLast
+          ? Array.from({ length: lastSize }, (_, index) => mattermostPost(`last${index}`, `last ${index}`))
+          : fullPage;
+        return jsonResponse({ posts: Object.fromEntries(posts.map((post) => [post.id, post])) });
+      }
+      if (url.includes('/channels')) return jsonResponse([{ id: 'c1', name: 'kopitiam-launch' }]);
+      if (url.includes('/members')) return jsonResponse([{ user_id: 'u1' }]);
+      return jsonResponse({ id: 'u1', username: 'mei' });
+    });
+    return { fetchMock, lastSize };
+  }
+
+  it('pages Mattermost channel posts until a short page', async () => {
+    const { fetchMock } = mattermostFetch(3, 200);
+    vi.stubGlobal('fetch', fetchMock);
+
+    const threads = await fetchMattermostThreads(mattermostSettings);
+
+    const postFetches = fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.includes('/posts?'));
+    expect(postFetches).toHaveLength(3);
+    expect(postFetches[2]).toContain('page=2');
+    // 200 + 200 + 100 posts, every post a thread root of its own.
+    expect(threads).toHaveLength(500);
+  });
+
+  it('stops Mattermost posts at the 50-page safety cap with a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const fullPage = Object.fromEntries(
+      Array.from({ length: 200 }, (_, index) => [`p${index}`, mattermostPost(`p${index}`, `post ${index}`)]),
+    );
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes('/teams/name/')) return jsonResponse({ id: 'team1', name: 'kopitiam' });
+      if (url.includes('/posts?')) return jsonResponse({ posts: fullPage });
+      if (url.includes('/channels')) return jsonResponse([{ id: 'c1', name: 'kopitiam-launch' }]);
+      if (url.includes('/members')) return jsonResponse([{ user_id: 'u1' }]);
+      return jsonResponse({ id: 'u1', username: 'mei' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const threads = await fetchMattermostThreads(mattermostSettings);
+
+    const postFetches = fetchMock.mock.calls.map((call) => String(call[0])).filter((url) => url.includes('/posts?'));
+    expect(postFetches).toHaveLength(50);
+    expect(threads).toHaveLength(50 * 200);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/50-page safety cap/);
+    warn.mockRestore();
   });
 });

@@ -76,6 +76,24 @@ describe('Docker compose split', () => {
   });
 });
 
+describe('LiveKit credentials and bindings', () => {
+  const base = repoFile('docker/docker-compose.yml');
+  const selfHostOverride = repoFile('deploy/self-host/docker-compose.override.yml');
+
+  it('binds the LiveKit API ports to loopback and takes its keys from the shared variables', () => {
+    expect(base).toContain('"127.0.0.1:7880:7880"');
+    expect(base).toContain('"127.0.0.1:7881:7881"');
+    expect(base).not.toContain('--dev');
+    expect(base).toContain('LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}"');
+  });
+
+  it('refuses to start a public LiveKit without real keys', () => {
+    expect(selfHostOverride).not.toContain('--dev');
+    expect(selfHostOverride).toContain('${LIVEKIT_API_KEY:?');
+    expect(selfHostOverride).toContain('${LIVEKIT_API_SECRET:?');
+  });
+});
+
 describe('npm stack scripts', () => {
   const scripts = JSON.parse(repoFile('package.json')).scripts as Record<string, string>;
 
