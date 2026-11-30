@@ -12,6 +12,7 @@ import { calendarConnector } from './connectors/calendar';
 import { emailConnector } from './connectors/email';
 import { giteaConnector } from './connectors/gitea';
 import { mattermostConnector } from './connectors/mattermost';
+import { mcpConnector } from './connectors/mcp';
 import { wikiConnector } from './connectors/wiki';
 
 /** One selectable place a tool can send to: a channel, a repository or a wiki path prefix. */
@@ -41,6 +42,7 @@ const CONNECTORS: Record<WorkspaceToolKind, ToolConnector> = {
   wiki: wikiConnector,
   email: emailConnector,
   calendar: calendarConnector,
+  mcp: mcpConnector,
 };
 
 /** The connector that owns every bit of tool-specific behaviour for one kind. */

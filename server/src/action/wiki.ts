@@ -83,7 +83,10 @@ export function buildMeetingMinutes(
   } else {
     for (const task of activeTasks) {
       const owner = roleLabel(scenario, task.assignee ?? task.suggestedAssignee);
-      const linkSuffix = task.artifactUrl !== undefined ? ` ([Open artifact](${task.artifactUrl}))` : '';
+      const linkSuffix =
+        task.artifactUrl !== undefined && task.artifactUrl.trim() !== ''
+          ? ` ([Open artifact](${task.artifactUrl}))`
+          : '';
       sections.push(`- **${task.title}** — *${owner}* (${task.status.toLowerCase()})${linkSuffix}`);
       if (task.context.trim() !== '') {
         sections.push(`  - ${task.context.trim()}`);

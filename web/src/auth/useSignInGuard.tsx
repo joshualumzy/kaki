@@ -1,7 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Button, Card } from '../ui';
-import type { MeUser } from './api';
+import { signInLocal, type MeUser } from './api';
 import { useMe } from './useMe';
 
 export type SignInGuard =
@@ -19,11 +19,17 @@ interface SignInGuardOptions {
   reloadKey?: number;
 }
 
+type LocalAutoState =
+  | { status: 'idle'; reloadKey: number }
+  | { status: 'signing-in'; reloadKey: number }
+  | { status: 'ready'; reloadKey: number; user: MeUser }
+  | { status: 'failed'; reloadKey: number; error: string };
+
 /**
  * Holds a protected page's data requests until the sign-in check confirms a person.
  *
- * The check is fetchMe (GET /api/auth/me, through useMe). A signed-out browser is sent to sign in
- * before the page asks for anything protected, so no 401s appear in the console on a first visit.
+ * In `KAKI_AUTH=local` mode, opening a protected page on loopback establishes the local owner
+ * session automatically before the page fetches workspaces or meetings.
  */
 export function useSignInGuard({
   next,
@@ -31,6 +37,41 @@ export function useSignInGuard({
   reloadKey = 0,
 }: SignInGuardOptions): SignInGuard {
   const auth = useMe(reloadKey);
+  const [localState, setLocalState] = useState<LocalAutoState>({
+    status: 'idle',
+    reloadKey,
+  });
+
+  const canAutoSignInLocal =
+    auth.status === 'ready' &&
+    auth.me.authEnabled &&
+    auth.me.kind !== 'user' &&
+    auth.me.providers?.local === true;
+
+  useEffect(() => {
+    if (!canAutoSignInLocal) return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    setLocalState({ status: 'signing-in', reloadKey });
+
+    signInLocal(controller.signal)
+      .then((user) => {
+        if (!cancelled) setLocalState({ status: 'ready', reloadKey, user });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLocalState({
+          status: 'failed',
+          reloadKey,
+          error: error instanceof Error ? error.message : 'Could not sign in locally.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [canAutoSignInLocal, reloadKey]);
 
   if (auth.status === 'loading') {
     return {
@@ -63,12 +104,36 @@ export function useSignInGuard({
     };
   }
 
-  if (!auth.me.authEnabled || auth.me.kind !== 'user') {
+  if (auth.me.authEnabled && auth.me.kind === 'user') {
+    return { status: 'ready', fallback: null, user: auth.me.user };
+  }
+
+  if (canAutoSignInLocal) {
+    const active = localState.reloadKey === reloadKey ? localState : { status: 'idle' as const, reloadKey };
+    if (active.status === 'ready') {
+      return { status: 'ready', fallback: null, user: active.user };
+    }
+    if (active.status === 'failed') {
+      const query = new URLSearchParams({ next, error: active.error });
+      return {
+        status: 'redirect',
+        fallback: <Navigate to={`/signin?${query.toString()}`} replace />,
+      };
+    }
     return {
-      status: 'redirect',
-      fallback: <Navigate to={`/signin?next=${encodeURIComponent(next)}`} replace />,
+      status: 'loading',
+      fallback: (
+        <main className="page product-page">
+          <p className="empty-state" role="status">
+            Signing in…
+          </p>
+        </main>
+      ),
     };
   }
 
-  return { status: 'ready', fallback: null, user: auth.me.user };
+  return {
+    status: 'redirect',
+    fallback: <Navigate to={`/signin?next=${encodeURIComponent(next)}`} replace />,
+  };
 }

@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, randomBytes, verify as verifySignature, type JsonWebKey } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { sendJson } from '../http/http';
-import type { AuthStore } from './store';
+import { EmailAlreadyUsedError, type AuthStore } from './store';
 import { hashToken } from './password';
 import { SESSION_TTL_MS, sessionCookie } from './cookie';
 
@@ -336,6 +336,10 @@ export function createGoogleSignIn({
         await store.updateUserProfile({ id: user.id, name: profile.name, email: profile.email, picture: profile.picture });
       }
     } catch (error) {
+      if (error instanceof EmailAlreadyUsedError) {
+        sendAuthFailure(request, response, 409, error.message);
+        return;
+      }
       log(`kaki auth: could not save the Google user: ${error instanceof Error ? error.message : String(error)}`);
       sendAuthFailure(request, response, 500, 'Google sign-in could not be saved. Try again.');
       return;

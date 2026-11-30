@@ -318,6 +318,7 @@ export function MeetingPanel({
         (task) =>
           (task.status === 'COMPLETED' || task.status === 'SYNCED') &&
           task.artifactUrl !== undefined &&
+          task.artifactUrl.trim() !== '' &&
           task.id !== minutesTask?.id,
       ),
     [visibleTasks, minutesTask],
@@ -613,7 +614,9 @@ export function MeetingPanel({
                 data-status={task.status}
                 data-highlight={
                   (canDecideTasks && task.status === 'SUGGESTED') ||
-                  ((task.status === 'COMPLETED' || task.status === 'SYNCED') && task.artifactUrl !== undefined)
+                  ((task.status === 'COMPLETED' || task.status === 'SYNCED') &&
+                    task.artifactUrl !== undefined &&
+                    task.artifactUrl.trim() !== '')
                     ? 'true'
                     : undefined
                 }
@@ -648,7 +651,9 @@ export function MeetingPanel({
                 {task.decisionSource !== undefined && (
                   <small className="kd-task-decision">Accepted decision: {task.decisionSource}</small>
                 )}
-                {task.artifactUrl !== undefined && (task.status === 'COMPLETED' || task.status === 'SYNCED') && (
+                {task.artifactUrl !== undefined &&
+                  task.artifactUrl.trim() !== '' &&
+                  (task.status === 'COMPLETED' || task.status === 'SYNCED') && (
                   <a className="artifact-link" href={resolveArtifactUrl(task.artifactUrl, task.actionKind, scenario.toolUrls, meetingId)} target="_blank" rel="noreferrer">
                     {artifactLinkText(task)}
                   </a>
@@ -717,6 +722,8 @@ function actionKindBadge(task: Task): string | undefined {
       return 'Mailpit';
     case 'calendar_event':
       return 'Calendar';
+    case 'mcp_tool':
+      return task.mcpTarget?.label ?? task.fit?.mcpLabel ?? 'MCP';
     default:
       return undefined;
   }

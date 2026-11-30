@@ -15,7 +15,14 @@ import {
   type WorkspaceTools,
 } from '../../workspace/tools';
 import { isoDay, parseLongDay, shortDay } from './dates';
-import { embedText, embedTexts, gatewayConfigFromEnv, missingGatewayEnv, type GatewayConfig } from './gateway';
+import {
+  embedText,
+  embedTexts,
+  embeddingsEnabled,
+  gatewayConfigFromEnv,
+  missingGatewayEnv,
+  type GatewayConfig,
+} from './gateway';
 
 /** Every stored kind of searchable record; `meeting` holds an ended meeting's minutes and to-dos. */
 export type KnowledgeSource = 'wiki' | 'gitea' | 'mattermost' | 'mail' | 'postgres' | 'meeting';
@@ -361,13 +368,38 @@ interface GiteaIssueResponse {
   updated_at?: string;
 }
 
-/** Read the repository's issues; a sample index keeps only the seeded titles. */
-async function fetchGiteaIssues(settings: GiteaSettings, seededTitles?: Set<string>): Promise<GiteaIssueInput[]> {
-  const issues = await jsonRequest<GiteaIssueResponse[]>(
-    `${settings.url}/api/v1/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/issues?state=all&type=issues&limit=100`,
-    { headers: { Authorization: `token ${settings.token}` } },
-    'Gitea issues',
-  );
+/** Pages fetched per source before the indexer stops and warns, so one huge repo cannot stall indexing. */
+const MAX_FETCH_PAGES = 50;
+const GITEA_PAGE_SIZE = 100;
+const MATTERMOST_PAGE_SIZE = 200;
+
+/**
+ * Read the repository's issues page by page until a short page; a sample index keeps only the
+ * seeded titles.
+ */
+export async function fetchGiteaIssues(
+  settings: GiteaSettings,
+  seededTitles?: Set<string>,
+): Promise<GiteaIssueInput[]> {
+  const issuesUrl =
+    `${settings.url}/api/v1/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}` +
+    `/issues?state=all&type=issues&limit=${GITEA_PAGE_SIZE}`;
+  const issues: GiteaIssueResponse[] = [];
+  for (let page = 1; ; page++) {
+    if (page > MAX_FETCH_PAGES) {
+      console.warn(
+        `kaki indexer: Gitea issues for ${settings.owner}/${settings.repo} hit the ${MAX_FETCH_PAGES}-page safety cap after ${issues.length} issues; older issues are not indexed`,
+      );
+      break;
+    }
+    const batch = await jsonRequest<GiteaIssueResponse[]>(
+      `${issuesUrl}&page=${page}`,
+      { headers: { Authorization: `token ${settings.token}` } },
+      'Gitea issues',
+    );
+    issues.push(...batch);
+    if (batch.length < GITEA_PAGE_SIZE) break;
+  }
   return issues
     .filter((issue) => seededTitles === undefined || seededTitles.has(issue.title))
     .map((issue) => {
@@ -424,8 +456,9 @@ type MattermostThread = {
 /**
  * Read Mattermost threads. A sample index reads every seeded channel and requires the seed date;
  * a workspace index reads only the channel its connection posts into and dates posts by create_at.
+ * Channel posts are paged until a short page.
  */
-async function fetchMattermostThreads(
+export async function fetchMattermostThreads(
   settings: MattermostSettings,
   seededChannels?: Set<string>,
 ): Promise<MattermostThread[]> {
@@ -455,18 +488,30 @@ async function fetchMattermostThreads(
 
   const threads: MattermostThread[] = [];
   for (const channel of wanted) {
-    const list = await mattermostJson<MattermostPostList>(
-      settings,
-      `/channels/${channel.id}/posts?per_page=200&page=0`,
-    );
-    const posts = Object.values(list.posts).filter((post) => {
+    const posts: MattermostPostInput[] = [];
+    for (let page = 0; ; page++) {
+      if (page + 1 > MAX_FETCH_PAGES) {
+        console.warn(
+          `kaki indexer: Mattermost posts in #${channel.name} hit the ${MAX_FETCH_PAGES}-page safety cap after ${posts.length} posts; older posts are not indexed`,
+        );
+        break;
+      }
+      const list = await mattermostJson<MattermostPostList>(
+        settings,
+        `/channels/${channel.id}/posts?per_page=${MATTERMOST_PAGE_SIZE}&page=${page}`,
+      );
+      const batch = Object.values(list.posts);
+      posts.push(...batch);
+      if (batch.length < MATTERMOST_PAGE_SIZE) break;
+    }
+    const kept = posts.filter((post) => {
       if (post.type || post.message.trim() === '') return false;
       if (seededChannels === undefined) return true;
       return typeof post.props?.sent_at === 'string' && post.props.sent_at.trim() !== '';
     });
     const replies = new Map<string, MattermostPostInput[]>();
     const roots: MattermostPostInput[] = [];
-    for (const post of posts) {
+    for (const post of kept) {
       if (post.root_id) {
         const existing = replies.get(post.root_id) ?? [];
         existing.push(post);
@@ -564,11 +609,30 @@ function quoteIdentifier(value: string): string {
  * workspaces may use the same source and ref without colliding.
  */
 export async function ensureKnowledgeSchema(db: Queryable): Promise<void> {
+  const existing = await db.query<{ name: string | null }>('SELECT to_regclass($1) AS name', [
+    'knowledge_chunks',
+  ]);
+  if ((existing.rows?.[0]?.name ?? null) === null) {
+    await db.query('CREATE EXTENSION IF NOT EXISTS vector');
+    await db.query(
+      `CREATE TABLE IF NOT EXISTS knowledge_chunks (
+         id bigserial PRIMARY KEY,
+         workspace_id text NOT NULL DEFAULT '${SAMPLE_WORKSPACE_ID}',
+         source text NOT NULL,
+         ref text NOT NULL,
+         text text NOT NULL,
+         published_at timestamptz NOT NULL,
+         embedding vector(1024),
+         location text
+       )`,
+    );
+  }
   await db.query(
     `ALTER TABLE knowledge_chunks
        ADD COLUMN IF NOT EXISTS workspace_id text NOT NULL DEFAULT '${SAMPLE_WORKSPACE_ID}'`,
   );
   await db.query('ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS location text');
+  await db.query('ALTER TABLE knowledge_chunks ALTER COLUMN embedding DROP NOT NULL');
   // The seeded table had UNIQUE (source, ref); that would stop a second workspace indexing its own
   // copy of the same record. Replace it with the workspace-scoped key and index.
   await db.query('ALTER TABLE knowledge_chunks DROP CONSTRAINT IF EXISTS knowledge_chunks_source_ref_key');
@@ -637,7 +701,7 @@ async function writeWorkspaceChunksIn(
   db: Queryable,
   workspaceId: string,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
   options: { prune?: boolean },
 ): Promise<void> {
   // An indexer that wakes after a workspace deletion must not recreate its private chunks. The
@@ -674,7 +738,7 @@ async function writeWorkspaceChunksIn(
         chunk.ref,
         chunk.text,
         chunk.publishedAt,
-        `[${embedding.join(',')}]`,
+        embedding === null ? null : `[${embedding.join(',')}]`,
         chunk.location ?? null,
       ],
     );
@@ -692,11 +756,12 @@ async function writeWorkspaceChunksIn(
   }
 }
 
+/** Upsert a workspace's chunks (with vectors or `null` in FTS-only mode) and optionally prune stale refs. */
 export async function writeWorkspaceChunks(
   db: Queryable,
   workspaceId: string,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
   options: { prune?: boolean } = {},
 ): Promise<void> {
   // A pool has no transaction of its own, so give this write one: the shared gate and the
@@ -724,7 +789,7 @@ async function writeSourceChunks(
   workspaceId: string,
   source: KnowledgeSource,
   chunks: KnowledgeChunk[],
-  embeddings: number[][],
+  embeddings: ReadonlyArray<number[] | null>,
 ): Promise<void> {
   const client = new Client({ connectionString: postgresUrl, connectionTimeoutMillis: 5_000 });
   await client.connect();
@@ -836,8 +901,8 @@ export interface IndexWorkspaceSourceOptions {
 /** Refresh one connected tool's records for one workspace. */
 export async function indexWorkspaceSource(options: IndexWorkspaceSourceOptions): Promise<IndexSummary> {
   const log = options.log ?? ((message: string) => console.log(message));
-  if (options.kind === 'calendar') {
-    log(`  calendar: no searchable records`);
+  if (options.kind === 'calendar' || options.kind === 'mcp') {
+    log(`  ${options.kind}: no searchable records`);
     return { chunks: 0, sources: {} };
   }
   const source = knowledgeSourceFor(options.kind) as KnowledgeSource;
@@ -845,7 +910,11 @@ export async function indexWorkspaceSource(options: IndexWorkspaceSourceOptions)
   const gateway = requireGateway(options.gateway, env);
   const chunks = await readSource(source, { tools: options.tools, postgresUrl: options.postgresUrl });
   const embeddings =
-    chunks.length === 0 ? [] : await embedTexts(gateway, chunks.map((chunk) => chunk.text));
+    chunks.length === 0
+      ? []
+      : embeddingsEnabled(gateway)
+        ? await embedTexts(gateway, chunks.map((chunk) => chunk.text))
+        : chunks.map(() => null);
   await writeSourceChunks(options.postgresUrl, options.workspaceId, source, chunks, embeddings);
   log(`  ${source}: ${chunks.length} chunks for workspace ${options.workspaceId}`);
   return indexSummary(chunks);
@@ -880,7 +949,11 @@ export async function indexSampleKnowledge(
     });
     log(`  ${source}: ${chunks.length} chunks`);
     const embeddings =
-      chunks.length === 0 ? [] : await embedTexts(gateway, chunks.map((chunk) => chunk.text));
+      chunks.length === 0
+        ? []
+        : embeddingsEnabled(gateway)
+          ? await embedTexts(gateway, chunks.map((chunk) => chunk.text))
+          : chunks.map(() => null);
     await writeSourceChunks(env.POSTGRES_URL, SAMPLE_WORKSPACE_ID, source, chunks, embeddings);
     if (chunks.length > 0) {
       totals[source] = chunks.length;
@@ -918,7 +991,7 @@ export async function indexMeetingRecord(options: {
   env?: NodeJS.ProcessEnv;
 }): Promise<void> {
   const gateway = requireGateway(options.gateway, options.env ?? process.env);
-  const embedding = await embedText(gateway, options.text);
+  const embedding = embeddingsEnabled(gateway) ? await embedText(gateway, options.text) : null;
   await writeWorkspaceChunks(
     options.db,
     options.workspaceId,

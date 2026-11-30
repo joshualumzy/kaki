@@ -126,7 +126,7 @@ export function JoinPage() {
         </Card>
       )}
 
-      {info === null ? (
+      {info === null || auth.status === 'loading' ? (
         !notFound && loadError === null ? (
           <p className="empty-state" role="status">
             Loading this meeting…

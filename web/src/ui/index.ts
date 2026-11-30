@@ -8,5 +8,5 @@ export { Markdown } from './Markdown';
 export { formatMeetingTime, localZoneAbbreviation } from './meetingTime';
 export { RejectionBanner } from './RejectionBanner';
 export { StatusPill } from './StatusPill';
-export { artifactLinkText, taskStatusText } from './taskLabels';
+export { artifactLinkText, mcpTaskLabel, taskStatusText } from './taskLabels';
 export { useConfirm } from './useConfirm';

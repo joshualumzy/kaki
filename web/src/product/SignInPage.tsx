@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { loginWithPassword, registerWithPassword, signInLocal } from '../auth/api';
 import { useMe } from '../auth/useMe';
 import { Button, Card, useDocumentTitle } from '../ui';
 import './product.css';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** The white Google "G" as inline SVG, so the button needs no external image. */
 function GoogleMark() {
@@ -46,16 +49,30 @@ function safeNext(value: string | null): string {
   return path;
 }
 
-/** Google sign-in for the product; a signed-in person goes on to where they were headed. */
+function isValidEmail(email: string): boolean {
+  const trimmed = email.trim();
+  return trimmed.length >= 3 && trimmed.length <= 254 && EMAIL_PATTERN.test(trimmed);
+}
+
+/** Product sign-in page supporting local owner mode, email/password accounts, and Google OAuth. */
 export function SignInPage() {
   useDocumentTitle('Sign in · Kaki');
   const [reloadKey, setReloadKey] = useState(0);
   const auth = useMe(reloadKey);
+  const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
   const [deleted] = useState(() => search.get('deleted') === '1');
   const next = safeNext(search.get('next'));
   const startHref = `/api/auth/google/start?next=${encodeURIComponent(next)}`;
-  const error = search.get('error');
+  const queryError = search.get('error');
+  const autoLocal = search.get('auto') === '1';
+
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     if (search.get('deleted') !== '1') return;
@@ -63,6 +80,106 @@ export function SignInPage() {
     rest.delete('deleted');
     setSearch(rest, { replace: true });
   }, [search, setSearch]);
+
+  const providers =
+    auth.status === 'ready' && auth.me.authEnabled ? auth.me.providers : undefined;
+  const shouldAutoContinueLocal =
+    auth.status === 'ready' &&
+    auth.me.authEnabled &&
+    auth.me.kind !== 'user' &&
+    providers?.local === true &&
+    autoLocal &&
+    !deleted &&
+    (queryError === null || queryError === '');
+
+  useEffect(() => {
+    if (!shouldAutoContinueLocal) return undefined;
+    let cancelled = false;
+    const controller = new AbortController();
+    setSubmitting(true);
+    setFormError(null);
+
+    signInLocal(controller.signal)
+      .then(() => {
+        if (!cancelled) navigate(next, { replace: true });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setSubmitting(false);
+        setFormError(error instanceof Error ? error.message : 'Could not sign in locally.');
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [shouldAutoContinueLocal, navigate, next]);
+
+  async function continueAsLocalOwner(): Promise<void> {
+    if (submitting) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await signInLocal();
+      navigate(next, { replace: true });
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not sign in locally.');
+      setSubmitting(false);
+    }
+  }
+
+  async function submitPasswordForm(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (submitting) return;
+
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+
+    if (mode === 'register' && (trimmedName.length < 1 || trimmedName.length > 60)) {
+      setFormError('Enter a name between 1 and 60 characters.');
+      return;
+    }
+    if (!isValidEmail(trimmedEmail)) {
+      setFormError('Enter a valid email address.');
+      return;
+    }
+    if (mode === 'register') {
+      if (password.length < 8 || password.length > 128) {
+        setFormError('Choose a password between 8 and 128 characters.');
+        return;
+      }
+    } else if (password.length === 0) {
+      setFormError('Enter your password.');
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      if (mode === 'register') {
+        await registerWithPassword({
+          name: trimmedName,
+          email: trimmedEmail,
+          password,
+        });
+      } else {
+        await loginWithPassword({
+          email: trimmedEmail,
+          password,
+        });
+      }
+      navigate(next, { replace: true });
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not sign in.');
+      setSubmitting(false);
+    }
+  }
+
+  function switchMode(nextMode: 'login' | 'register'): void {
+    if (submitting || mode === nextMode) return;
+    setMode(nextMode);
+    setFormError(null);
+  }
 
   if (auth.status === 'loading') {
     return (
@@ -93,6 +210,44 @@ export function SignInPage() {
     return <Navigate to={next} replace />;
   }
 
+  if (!auth.me.authEnabled) {
+    return (
+      <main className="page product-page product-page-narrow">
+        <section className="card signin-card">
+          <div className="signin-brand">
+            <span className="signin-mark" aria-hidden="true">
+              K
+            </span>
+            <span className="signin-name">Kaki</span>
+          </div>
+          <p className="product-note" role="status">
+            Sign-in is turned off on this server.
+          </p>
+          <p className="product-hint">
+            Accounts are disabled (`KAKI_AUTH=0`). You can join a meeting from an invite link or try
+            a practice meeting.
+          </p>
+          <Link className="product-link" to="/practice">
+            Try a practice meeting
+          </Link>
+        </section>
+        <footer className="signin-footer">
+          <Link className="product-link" to="/privacy">
+            Privacy
+          </Link>
+          <Link className="product-link" to="/terms">
+            Terms
+          </Link>
+        </footer>
+      </main>
+    );
+  }
+
+  const showLocal = providers?.local === true && !deleted;
+  const showGoogle = providers?.google !== false;
+  const showPassword = providers?.password === true;
+  const activeError = formError ?? (queryError !== null && queryError !== '' ? queryError : null);
+
   return (
     <main className="page product-page product-page-narrow">
       <section className="card signin-card">
@@ -113,19 +268,133 @@ export function SignInPage() {
         {search.get('next') === null ? null : (
           <p className="product-hint">Sign in to open the page you were going to.</p>
         )}
-        {error !== null && error !== '' && (
+        {activeError === null ? null : (
           <p className="product-error" role="alert">
-            {error}
+            {activeError}
           </p>
         )}
-        <a className="signin-google" href={startHref}>
-          <GoogleMark />
-          <span>Sign in with Google</span>
-        </a>
-        <p className="product-hint">
-          Kaki uses your Google account to sign in, and your first sign-in creates your Kaki
-          account.
-        </p>
+
+        {showLocal ? (
+          <div className="signin-local">
+            <Button onClick={() => void continueAsLocalOwner()} disabled={submitting}>
+              {submitting ? 'Signing in…' : 'Continue as Local Owner'}
+            </Button>
+            <p className="product-hint">
+              Running in local mode on this machine. No external login is required.
+            </p>
+          </div>
+        ) : null}
+
+        {showLocal && (showGoogle || showPassword) ? (
+          <p className="signin-divider" aria-hidden="true">
+            <span>or</span>
+          </p>
+        ) : null}
+
+        {showGoogle ? (
+          <>
+            <a className="signin-google" href={startHref}>
+              <GoogleMark />
+              <span>Sign in with Google</span>
+            </a>
+            {!showPassword && !showLocal ? (
+              <p className="product-hint">
+                Kaki uses your Google account to sign in, and your first sign-in creates your Kaki
+                account.
+              </p>
+            ) : null}
+          </>
+        ) : null}
+
+        {showGoogle && showPassword ? (
+          <p className="signin-divider" aria-hidden="true">
+            <span>or</span>
+          </p>
+        ) : null}
+
+        {showPassword ? (
+          <div className="signin-password">
+            <div className="product-methods signin-tabs" role="tablist" aria-label="Account access">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
+                className="product-method"
+                data-active={mode === 'login'}
+                onClick={() => switchMode('login')}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'register'}
+                className="product-method"
+                data-active={mode === 'register'}
+                onClick={() => switchMode('register')}
+              >
+                Create account
+              </button>
+            </div>
+
+            <form className="product-form signin-form" noValidate onSubmit={(event) => void submitPasswordForm(event)}>
+              {mode === 'register' ? (
+                <label className="product-field">
+                  <span>Name</span>
+                  <input
+                    className="product-input"
+                    type="text"
+                    value={name}
+                    maxLength={60}
+                    autoComplete="name"
+                    disabled={submitting}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </label>
+              ) : null}
+
+              <label className="product-field">
+                <span>Email</span>
+                <input
+                  className="product-input"
+                  type="email"
+                  value={email}
+                  maxLength={254}
+                  autoComplete="email"
+                  disabled={submitting}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
+
+              <label className="product-field">
+                <span>Password</span>
+                <input
+                  className="product-input"
+                  type="password"
+                  value={password}
+                  maxLength={128}
+                  autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                  disabled={submitting}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+                {mode === 'register' ? (
+                  <span className="product-field-hint">8 to 128 characters</span>
+                ) : null}
+              </label>
+
+              <Button type="submit" disabled={submitting}>
+                {mode === 'register'
+                  ? submitting
+                    ? 'Creating account…'
+                    : 'Create account'
+                  : submitting
+                    ? 'Signing in…'
+                    : 'Sign in'}
+              </Button>
+            </form>
+          </div>
+        ) : null}
+
         <Link className="product-link" to="/practice">
           Try a practice meeting
         </Link>

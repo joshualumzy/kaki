@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { isIPv4 } from 'node:net';
 
 /**
  * The one access vocabulary shared by HTTP routes and WebSocket audiences. Every route names one
@@ -74,6 +75,8 @@ interface RouteMatch<T extends Route> {
 
 interface AccessContext {
   authEnabled: boolean;
+  /** True when the server runs in loopback local-owner mode (`KAKI_AUTH=local`). */
+  localAuth?: boolean;
   devRoutes: boolean;
   /** True when a service token is configured, so service routes must present it in every mode. */
   serviceTokenConfigured: boolean;
@@ -150,22 +153,22 @@ export function accessProblem(
       // The local dev routes answer only under one meeting's own prefix, so a dev tool names
       // exactly which meeting it is poking.
       const prefixedDev = /^\/api\/meetings\/[^/?#]+\/dev\//.test(context.rawPath);
-      if (!context.devRoutes || !context.loopback || !prefixedDev) {
+      if (!context.devRoutes || !context.loopback || context.proxied || !prefixedDev) {
         return { status: 404, error: 'Not found' };
       }
-      if (context.authEnabled) return { status: 404, error: 'Not found' };
+      if (context.authEnabled && !context.localAuth) return { status: 404, error: 'Not found' };
       return undefined;
     }
 
     case 'service':
       // A configured service token always gates its routes, whether user sign-in is on or off.
-      if (context.serviceTokenConfigured || context.authEnabled) {
+      if (context.serviceTokenConfigured || (context.authEnabled && !context.localAuth)) {
         return principal.kind === 'service'
           ? undefined
           : { status: 401, error: 'Service sign-in required.', signInEnded: false };
       }
       // With no credentials configured, only the machine running Kaki may act as the runner.
-      return context.loopback
+      return context.loopback && !context.proxied
         ? undefined
         : { status: 401, error: 'Service sign-in required.', signInEnded: false };
 
@@ -180,7 +183,7 @@ export function accessProblem(
       if (accountUserId(principal) !== undefined) return undefined;
       return {
         status: principal.kind === 'anonymous' ? 401 : 403,
-        error: 'Sign in with Google to do that.',
+        error: 'Sign in to do that.',
         signInEnded: principal.kind === 'anonymous',
       };
 
@@ -347,17 +350,81 @@ export function clientAddress(
   return peer ?? 'unknown';
 }
 
-const LOOPBACK_HOSTS = new Set(['localhost', '::1', '[::1]', '::ffff:127.0.0.1']);
-
-/** Whether a bind address is this machine only. */
+/** Whether a host or IP literal names this machine only. */
 function isLoopbackHost(host: string): boolean {
-  const value = host.trim().toLowerCase();
-  return LOOPBACK_HOSTS.has(value) || value.startsWith('127.') || value.startsWith('::ffff:127.');
+  const raw = host.trim().toLowerCase();
+  const value = raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  if (value === 'localhost' || value === '::1') return true;
+  if (value.startsWith('127.')) return isIPv4(value);
+  if (value.startsWith('::ffff:127.')) return isIPv4(value.slice('::ffff:'.length));
+  return false;
+}
+
+/** Extract the hostname from an HTTP `Host` header (`host` or `host:port`), or undefined when malformed. */
+function parseHostHeaderHostname(raw: string): string | undefined {
+  const value = raw.trim();
+  if (value === '' || /[\s/@\\?#]/.test(value)) return undefined;
+  if (value.startsWith('[')) {
+    const close = value.indexOf(']');
+    if (close === -1) return undefined;
+    const rest = value.slice(close + 1);
+    if (rest !== '' && !/^:\d+$/.test(rest)) return undefined;
+    return value.slice(0, close + 1).toLowerCase();
+  }
+  const colon = value.indexOf(':');
+  if (colon === -1) return value.toLowerCase();
+  const port = value.slice(colon + 1);
+  if (!/^\d+$/.test(port)) return undefined;
+  return value.slice(0, colon).toLowerCase();
 }
 
 /** Whether a socket's remote address is this machine. */
 export function isLoopbackAddress(address: string | undefined): boolean {
   return address !== undefined && isLoopbackHost(address);
+}
+
+/**
+ * Whether an HTTP or WebSocket request arrived from this machine with a loopback `Host` header and
+ * without a non-loopback forwarded hop. Used for local-owner sign-in, dev routes, and tokenless
+ * local runner sockets.
+ */
+export function isDirectLoopbackRequest(request: IncomingMessage): boolean {
+  if (!isLoopbackAddress(request.socket.remoteAddress)) return false;
+
+  const hostHeader = request.headers.host;
+  if (hostHeader !== undefined) {
+    if (Array.isArray(hostHeader) && hostHeader.length !== 1) return false;
+    const rawHost = Array.isArray(hostHeader) ? (hostHeader[0] ?? '') : hostHeader;
+    const hostname = parseHostHeaderHostname(rawHost);
+    if (hostname === undefined || !isLoopbackHost(hostname)) return false;
+  }
+
+  const forwardedHost = request.headers['x-forwarded-host'];
+  if (forwardedHost !== undefined) {
+    const rawForwardedHost = Array.isArray(forwardedHost) ? forwardedHost.join(',') : forwardedHost;
+    const hostHops = rawForwardedHost
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '');
+    if (
+      hostHops.length === 0 ||
+      !hostHops.every((hop) => {
+        const hostname = parseHostHeaderHostname(hop);
+        return hostname !== undefined && isLoopbackHost(hostname);
+      })
+    ) {
+      return false;
+    }
+  }
+
+  const forwarded = request.headers['x-forwarded-for'];
+  if (forwarded === undefined) return true;
+  const raw = Array.isArray(forwarded) ? forwarded.join(',') : forwarded;
+  const hops = raw
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  return hops.length > 0 && hops.every((hop) => isLoopbackHost(hop));
 }
 
 /** Whether the configured public URL uses https and so needs Secure cookies. */
@@ -438,6 +505,7 @@ export function assertSafeBind(
   host: string,
   authEnabled: boolean,
   env: NodeJS.ProcessEnv = process.env,
+  localAuth = false,
 ): void {
   const allowOpen = env.KAKI_ALLOW_OPEN === '1';
   const publicDeployment = servesPublicly(host, env);
@@ -449,6 +517,10 @@ export function assertSafeBind(
         'Set KAKI_AUTH=1 for a public server, or KAKI_ALLOW_OPEN=1 to allow this trusted, open demo.',
     );
   }
+
+  // Local loopback owner mode never requires an https KAKI_PUBLIC_URL; local sign-in itself is
+  // gated to loopback sockets, while LAN devices can only join a meeting link as guests.
+  if (localAuth) return;
 
   if (publicDeployment && !publicUrlIsHttps(env) && !allowOpen) {
     throw new Error(

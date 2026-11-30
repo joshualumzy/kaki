@@ -3,7 +3,7 @@ import {
   accessProblem,
   bearerToken,
   crossSiteProblem,
-  isLoopbackAddress,
+  isDirectLoopbackRequest,
   matchRoute,
   tokenMatches,
   type Principal,
@@ -39,8 +39,8 @@ export async function resolvePrincipal(
 }
 
 /**
- * Whether one handled request is evidence that a person is using Kaki. Health probes, the idle
- * checker itself and the AI runner's own traffic must never keep the VM awake.
+ * Whether one handled request is evidence that a person is using Kaki. Health probes, loopback
+ * status reads and the AI runner's own traffic do not count as person activity.
  */
 function countsAsActivity(route: Route, principal: Principal): boolean {
   if (route.path === '/health' || route.access === 'loopback') return false;
@@ -104,12 +104,14 @@ export async function handleRoutedRequest(
       context.onActivity?.();
     }
     if (countsAsAction(method, match.route, principal)) context.idle.recordAction();
+    const directLoopback = isDirectLoopbackRequest(request);
     const denied = accessProblem(match.route, principal, {
       authEnabled: context.auth !== undefined,
+      localAuth: context.auth?.mode === 'local',
       devRoutes: context.devRoutes,
       serviceTokenConfigured: context.serviceToken !== undefined && context.serviceToken !== '',
-      loopback: isLoopbackAddress(request.socket.remoteAddress),
-      proxied: request.headers['x-forwarded-for'] !== undefined,
+      loopback: directLoopback,
+      proxied: !directLoopback && request.headers['x-forwarded-for'] !== undefined,
       rawPath: request.url ?? '',
     });
     if (denied !== undefined) {

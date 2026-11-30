@@ -90,12 +90,18 @@ export function JoinForm({ meetingTitle, roles, agenda, busy = false, error, ask
         />
 
         <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
-          <div className="kd-live">
-            <span className="kd-dot" />
-            Practice meeting
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+            <div className="kd-live">
+              <span className="kd-dot" />
+              Practice meeting
+            </div>
+            <span className="pill">Simulated demo</span>
           </div>
           <h1 className="kd-title">Join meeting</h1>
-          <p className="kd-sub">{meetingTitle}</p>
+          <p className="kd-sub" style={{ marginBottom: '6px' }}>{meetingTitle}</p>
+          <p className="kd-hint" style={{ marginTop: 0, marginBottom: '18px' }}>
+            Simulated demo meeting with AI colleagues from Nanyang Kopi.
+          </p>
 
           <div style={{ marginBottom: '14px' }}>
             <label htmlFor="join-name" className="kd-label">

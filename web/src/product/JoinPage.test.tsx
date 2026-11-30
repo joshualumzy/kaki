@@ -6,10 +6,17 @@ import type { MeState } from '../auth/useMe';
 import { JoinPage } from './JoinPage';
 
 const mocks = vi.hoisted(() => ({
+  useReal: false,
   state: { status: 'ready', me: { authEnabled: true, kind: null } } as MeState,
 }));
 
-vi.mock('../auth/useMe', () => ({ useMe: () => mocks.state }));
+vi.mock('../auth/useMe', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../auth/useMe')>();
+  return {
+    useMe: (...args: Parameters<typeof actual.useMe>) =>
+      mocks.useReal ? actual.useMe(...args) : mocks.state,
+  };
+});
 
 function reply(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -63,6 +70,7 @@ afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
   vi.unstubAllGlobals();
+  mocks.useReal = false;
   mocks.state = { status: 'ready', me: { authEnabled: true, kind: null } };
 });
 
@@ -203,5 +211,55 @@ describe('JoinPage', () => {
     await screen.findByRole('heading', { name: 'Weekly sync' });
     expect(screen.queryByText(/This meeting is planned for/)).toBeNull();
     expect(screen.getByText('Kaki transcribes this meeting')).toBeTruthy();
+  });
+
+  it('keeps loading while /api/auth/me is pending so a signed-in visitor never sees the guest name field', async () => {
+    mocks.useReal = true;
+    let infoResolved = false;
+    let resolveMe!: (response: Response) => void;
+    const mePromise = new Promise<Response>((resolve) => {
+      resolveMe = resolve;
+    });
+
+    installFetch({
+      'GET /api/meetings/mtg-1/info': async () => {
+        const res = reply(scheduledInfo());
+        infoResolved = true;
+        return res;
+      },
+      'GET /api/auth/me': () => mePromise,
+    });
+
+    let sawYourName = false;
+    const observer = new MutationObserver(() => {
+      if (screen.queryByLabelText('Your name') !== null) sawYourName = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+
+    try {
+      renderPage();
+
+      await waitFor(() => expect(infoResolved).toBe(true));
+      // Flush microtasks after getMeetingInfo resolves while /api/auth/me is still pending.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(screen.getByText('Loading this meeting…')).toBeTruthy();
+      expect(screen.queryByLabelText('Your name')).toBeNull();
+      expect(sawYourName).toBe(false);
+
+      resolveMe(
+        reply({
+          authEnabled: true,
+          kind: 'user',
+          user: { id: 'user-1', name: 'Ada Lovelace', email: 'ada@example.com' },
+        }),
+      );
+
+      expect(await screen.findByText('You will join as Ada Lovelace.')).toBeTruthy();
+      expect(screen.queryByLabelText('Your name')).toBeNull();
+      expect(sawYourName).toBe(false);
+    } finally {
+      observer.disconnect();
+    }
   });
 });

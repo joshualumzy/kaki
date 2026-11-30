@@ -14,10 +14,12 @@
   "dependencies": {
     "@kaki/shared": "*",
     "@livekit/rtc-node": "^1.2.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "livekit-server-sdk": "^2.19.2",
     "microsoft-cognitiveservices-speech-sdk": "^1.53.0",
     "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
+    "undici": "^8.12.3",
     "ws": "^8.18.0"
   },
   "devDependencies": {

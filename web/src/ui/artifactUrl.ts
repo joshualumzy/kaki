@@ -8,13 +8,14 @@ import {
 
 export { toolLink };
 
-const TOOL_FOR_KIND = {
+const TOOL_FOR_KIND: Record<ActionKind, keyof ToolPublicUrls | undefined> = {
   gitea_issue: 'gitea',
   mattermost_post: 'mattermost',
   wiki_page: 'wiki',
   email: 'email',
   calendar_event: 'calendar',
-} as const satisfies Record<ActionKind, keyof ToolPublicUrls>;
+  mcp_tool: undefined,
+};
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase();

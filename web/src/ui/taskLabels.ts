@@ -16,6 +16,11 @@ export function taskStatusText(task: Task, options: { unresolvedSuggested?: bool
   }
 }
 
+/** The display label for a task's MCP tool, falling back to 'MCP' when unnamed. */
+export function mcpTaskLabel(task: Pick<Task, 'mcpTarget' | 'fit'>): string {
+  return task.mcpTarget?.label ?? task.fit?.mcpLabel ?? 'MCP';
+}
+
 /** The link text for a task's live artifact, named after the tool that holds it. */
 export function artifactLinkText(task: Task): string {
   switch (task.actionKind) {
@@ -29,6 +34,8 @@ export function artifactLinkText(task: Task): string {
       return 'Open live in Mailpit ↗';
     case 'calendar_event':
       return 'Open live in Calendar ↗';
+    case 'mcp_tool':
+      return `Open live in ${mcpTaskLabel(task)} ↗`;
     default:
       return 'Open live artifact ↗';
   }

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { clockTimes, draftSourceText, unsupportedDraftDetails } from '../../src/action/draftGrounding';
+import {
+  clockTimes,
+  draftSourceText,
+  groundableValues,
+  unsupportedDraftDetails,
+  unsupportedGroundedValues,
+} from '../../src/action/draftGrounding';
 
 describe('draft grounding', () => {
   it('allows a detail recorded in meeting memory and rejects an absent detail', () => {
@@ -58,5 +64,61 @@ describe('draft grounding', () => {
     expect(unsupportedDraftDetails('The rule applies effective immediately.', 'The rule applies from Monday.')).toEqual([
       '"effective immediately" adds a start date the task does not give',
     ]);
+  });
+});
+
+describe('grounded values', () => {
+  it('rejects an invented amount, ISO date and 24h time, and names each', () => {
+    expect(
+      unsupportedGroundedValues(
+        ['Budget 99999 due 2035-12-31 at 14:00', 'slot 13:30'],
+        'Prepare a budget for the reopening.',
+      ),
+    ).toEqual([
+      '"2035-12-31" is not in the task context',
+      '"14:00" is not in the task context',
+      '"99999" is not in the task context',
+      '"13:30" is not in the task context',
+    ]);
+  });
+
+  it('accepts an amount, date or time the source states, across 4,200 vs 4200 and 09:00 vs 9:00', () => {
+    const source = 'The budget is S$4,200 and the tasting runs 9:00 to 11:00 on 2035-12-31.';
+    expect(
+      unsupportedGroundedValues([4200, 'Budget 4,200 due 2035-12-31, tasting at 09:00'], source),
+    ).toEqual([]);
+  });
+
+  it('checks written dates in both day-first and month-first forms', () => {
+    expect(unsupportedGroundedValues(['Confirm by 3 March 2026.'], 'Confirm by 3 March 2026.')).toEqual([]);
+    // Only light normalisation: a reordered or reworded date is rejected, a comma is not.
+    expect(unsupportedGroundedValues(['Confirm by March 3rd, 2026.'], 'Confirm by March 3rd 2026.')).toEqual([]);
+    expect(unsupportedGroundedValues(['Confirm by 12 June 2031.'], 'Confirm by 3 March 2026.')).toEqual([
+      '"12 June 2031" is not in the task context',
+    ]);
+  });
+
+  it('ignores the trivial numbers 0 and 1', () => {
+    expect(unsupportedGroundedValues([0, 1, 'set the flag to 1 or 0'], 'Toggle the flag.')).toEqual([]);
+  });
+
+  it('walks nested numbers and leaves meridiem times to the other gate', () => {
+    expect(
+      unsupportedGroundedValues(groundableValues([{ order: { total: 4500, seats: 250 } }]), ''),
+    ).toEqual(['"4500" is not in the task context', '"250" is not in the task context']);
+    // "9 AM" is checked by unsupportedDraftDetails, not re-checked here as the bare number 9.
+    expect(unsupportedGroundedValues(['Meet at 9 AM'], '')).toEqual([]);
+  });
+});
+
+describe('groundableValues', () => {
+  it('collects strings and numbers from nested argument trees', () => {
+    expect(
+      groundableValues({
+        title: 'Fix oven',
+        meta: { budget: 4200, tags: ['a', 'b'], nested: { deep: 7 } },
+        skip: [null, true, undefined],
+      }),
+    ).toEqual(['Fix oven', 4200, 'a', 'b', 7]);
   });
 });

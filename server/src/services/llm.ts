@@ -93,9 +93,30 @@ export function reasoningControlFromEnv(raw: string | undefined, name: string): 
   }
 }
 
+/** Text shaped like an OpenAI-style key (`sk-...`, long enough to be a real secret). */
+const KEY_SHAPED = /\bsk-[A-Za-z0-9_-]{4,}/g;
+
+/** A `Bearer <token>` authorization value, however the provider echoes it back. */
+const BEARER_TOKEN = /\bBearer\s+\S+/gi;
+
+/**
+ * Remove configured API keys and key-shaped text (`sk-...`, `Bearer <token>`) from a message so a
+ * provider error body can never carry a credential into a thrown error, a log or a task card.
+ * A literal key is only removed whole: real API keys are long strings, and dropping a short
+ * placeholder (a single letter in a test key) would garble ordinary error text instead.
+ */
+export function redactSecrets(text: string, secrets: readonly string[]): string {
+  let redacted = text;
+  for (const secret of secrets) {
+    if (secret.trim().length < 8) continue;
+    redacted = redacted.split(secret).join('[redacted]');
+  }
+  return redacted.replace(KEY_SHAPED, '[redacted]').replace(BEARER_TOKEN, 'Bearer [redacted]');
+}
+
 /** The single warning logged when the fallback takes over; it never includes URLs, keys or headers. */
 function fallbackWarning(primaryModel: string, error: unknown, fallbackModel: string): string {
-  const detail = (error instanceof Error ? error.message : String(error)).slice(0, 200);
+  const detail = redactSecrets(error instanceof Error ? error.message : String(error), []).slice(0, 200);
   return `[llm-fallback] primary ${primaryModel} failed: ${detail}; using ${fallbackModel}`;
 }
 
@@ -206,6 +227,8 @@ export function createOpenAiLlm({
   reasoningControl,
 }: OpenAiLlmOptions): OpenAiLlm {
   const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  // A provider or proxy can echo the supplied key back in an error body; it must never leave here.
+  const redact = (text: string): string => redactSecrets(text, [apiKey]);
   const controlReasoning = reasoningControl ?? /deepseek/i.test(model);
   // Not every OpenAI-compatible model accepts response_format; stop sending it once one refuses.
   let jsonModeSupported = true;
@@ -222,7 +245,7 @@ export function createOpenAiLlm({
       });
     } catch (error) {
       const reason = failureReason() ?? String(error);
-      throw new LlmError(`LLM request failed: ${reason}`, { cause: error });
+      throw new LlmError(`LLM request failed: ${redact(reason)}`, { cause: error });
     }
   }
 
@@ -258,7 +281,7 @@ export function createOpenAiLlm({
         signal,
         timeoutReason,
       );
-      let detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+      let detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
       if (responseFormat !== undefined && response.status === 400) {
         const refusedSchema =
           responseFormat.type === 'json_schema' && /response_format|json_schema|schema/i.test(detail);
@@ -270,17 +293,17 @@ export function createOpenAiLlm({
             signal,
             timeoutReason,
           );
-          detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+          detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
         }
         if (jsonModeSupported && response.status === 400 && detail.includes('response_format')) {
           jsonModeSupported = false;
           response = await post(fallbackRequest, signal, timeoutReason);
-          detail = response.ok ? '' : (await response.text().catch(() => '')).slice(0, 200);
+          detail = response.ok ? '' : redact(await response.text().catch(() => '')).slice(0, 200);
         }
       }
 
       if (!response.ok) {
-        throw new LlmError(`LLM request failed with HTTP ${response.status}: ${detail}`);
+        throw new LlmError(`LLM request failed with HTTP ${response.status}: ${redact(detail)}`);
       }
 
       let body: unknown;
@@ -341,8 +364,8 @@ export function createOpenAiLlm({
         armDeadline(firstChunkMs, `the first chunk did not arrive within ${firstChunkMs} ms`);
         const response = await post(request, signal, () => (deadline.signal.aborted ? deadlineReason : undefined));
         if (!response.ok) {
-          const detail = (await response.text().catch(() => '')).slice(0, 200);
-          throw new LlmError(`LLM request failed with HTTP ${response.status}: ${detail}`);
+          const detail = redact(await response.text().catch(() => '')).slice(0, 200);
+          throw new LlmError(`LLM request failed with HTTP ${response.status}: ${redact(detail)}`);
         }
         if (response.body === null) throw new LlmError('LLM reply has no body');
 
@@ -374,7 +397,7 @@ export function createOpenAiLlm({
             continue; // a keep-alive or a partial line the gateway garbled: skip it
           }
           const streamError = streamErrorOf(piece);
-          if (streamError !== undefined) throw new LlmError(`LLM stream error: ${streamError}`);
+          if (streamError !== undefined) throw new LlmError(`LLM stream error: ${redact(streamError)}`);
           const delta = deltaOf(piece);
           if (delta === undefined) continue;
           if (delta.finishReason !== undefined) finishReason = delta.finishReason;
@@ -396,7 +419,7 @@ export function createOpenAiLlm({
         // The caller stopping the stream is not a failure; anything else is.
         if (options.signal?.aborted === true) return;
         const reason = deadline.signal.aborted && deadlineReason !== undefined ? deadlineReason : String(error);
-        throw new LlmError(`LLM stream failed: ${reason}`, { cause: error });
+        throw new LlmError(`LLM stream failed: ${redact(reason)}`, { cause: error });
       } finally {
         clearDeadline();
         clearTimeout(overallTimer);
@@ -429,8 +452,8 @@ export function createFakeLlm(
   };
 }
 
-/** The two LLM providers. A slot names one of these; only the backup may name `none`. */
-export type LlmProviderName = 'soclaas' | 'deepseek';
+/** The LLM providers. A slot names one of these; only the backup may name `none`. */
+export type LlmProviderName = 'soclaas' | 'deepseek' | 'openai';
 
 interface ProviderDefinition {
   keyName: string;
@@ -440,7 +463,8 @@ interface ProviderDefinition {
   reasoningEnvName: string;
   defaultBaseUrl: string;
   defaultModel: string;
-  defaultSmartModel: string;
+  defaultSmartModel: string | ((env: NodeJS.ProcessEnv) => string);
+  defaultReasoningControl: boolean;
 }
 
 const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
@@ -453,6 +477,7 @@ const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
     defaultBaseUrl: 'https://soclaas-api.comp.nus.edu.sg/v1',
     defaultModel: 'qwen3.6:35b',
     defaultSmartModel: 'x-test-2',
+    defaultReasoningControl: true,
   },
   deepseek: {
     keyName: 'FEIFEI_DEEPSEEK_API_KEY',
@@ -463,6 +488,18 @@ const LLM_PROVIDERS: Record<LlmProviderName, ProviderDefinition> = {
     defaultBaseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-flash',
     defaultSmartModel: 'deepseek-flash',
+    defaultReasoningControl: true,
+  },
+  openai: {
+    keyName: 'OPENAI_API_KEY',
+    baseEnvName: 'OPENAI_BASE_URL',
+    modelEnvName: 'OPENAI_LLM_MODEL',
+    smartModelEnvName: 'OPENAI_LLM_SMART_MODEL',
+    reasoningEnvName: 'OPENAI_LLM_REASONING_CONTROL',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    defaultSmartModel: (env) => env.OPENAI_LLM_MODEL?.trim() || 'gpt-4o',
+    defaultReasoningControl: false,
   },
 };
 
@@ -478,22 +515,25 @@ export interface LlmProviderSettings {
 
 /** The old slot setting names, and the provider setting that replaces each. */
 const OLD_LLM_ENV_NAMES: Record<string, string> = {
-  KAKI_LLM_BASE_URL: 'SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL',
-  KAKI_LLM_API_KEY: 'SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY',
-  KAKI_LLM_MODEL: 'SOCLAAS_LLM_MODEL or DEEPSEEK_LLM_MODEL',
-  KAKI_LLM_REASONING_CONTROL: 'SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL',
+  KAKI_LLM_BASE_URL: 'OPENAI_BASE_URL, SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL',
+  KAKI_LLM_API_KEY: 'SOCLAAS_LLM_API_KEY, FEIFEI_DEEPSEEK_API_KEY or OPENAI_API_KEY',
+  KAKI_LLM_MODEL: 'OPENAI_LLM_MODEL, SOCLAAS_LLM_MODEL or DEEPSEEK_LLM_MODEL',
+  KAKI_LLM_REASONING_CONTROL:
+    'OPENAI_LLM_REASONING_CONTROL, SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL',
   KAKI_LLM_FALLBACK_BASE_URL: 'DEEPSEEK_LLM_BASE_URL',
   KAKI_LLM_FALLBACK_API_KEY: 'FEIFEI_DEEPSEEK_API_KEY',
   KAKI_LLM_FALLBACK_MODEL: 'DEEPSEEK_LLM_MODEL',
   KAKI_LLM_FALLBACK_REASONING_CONTROL: 'DEEPSEEK_LLM_REASONING_CONTROL',
-  KAKI_EMBED_BASE_URL: 'SOCLAAS_LLM_BASE_URL',
-  KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY',
-  KAKI_NOTETAKER_LLM_BASE_URL: 'the main provider\'s base URL (SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)',
-  KAKI_NOTETAKER_LLM_API_KEY: 'the main provider\'s key (SOCLAAS_LLM_API_KEY or FEIFEI_DEEPSEEK_API_KEY)',
-  KAKI_NOTETAKER_LLM_MODEL: 'SOCLAAS_LLM_SMART_MODEL or DEEPSEEK_LLM_SMART_MODEL',
+  KAKI_EMBED_BASE_URL: 'SOCLAAS_LLM_BASE_URL or OPENAI_BASE_URL',
+  KAKI_EMBED_API_KEY: 'SOCLAAS_LLM_API_KEY or OPENAI_API_KEY',
+  KAKI_NOTETAKER_LLM_BASE_URL:
+    "the main provider's base URL (OPENAI_BASE_URL, SOCLAAS_LLM_BASE_URL or DEEPSEEK_LLM_BASE_URL)",
+  KAKI_NOTETAKER_LLM_API_KEY:
+    "the main provider's key (SOCLAAS_LLM_API_KEY, FEIFEI_DEEPSEEK_API_KEY or OPENAI_API_KEY)",
+  KAKI_NOTETAKER_LLM_MODEL: 'SOCLAAS_LLM_SMART_MODEL, DEEPSEEK_LLM_SMART_MODEL or OPENAI_LLM_SMART_MODEL',
   KAKI_NOTETAKER_LLM_TIMEOUT_MS: 'KAKI_LLM_SMART_TIMEOUT_MS',
   KAKI_NOTETAKER_LLM_REASONING_CONTROL:
-    'the main provider\'s switch (SOCLAAS_LLM_REASONING_CONTROL or DEEPSEEK_LLM_REASONING_CONTROL)',
+    "the main provider's switch (SOCLAAS_LLM_REASONING_CONTROL, DEEPSEEK_LLM_REASONING_CONTROL or OPENAI_LLM_REASONING_CONTROL)",
 };
 
 /** Throw when an old slot setting is still present: it must never be silently ignored. */
@@ -509,13 +549,13 @@ export function rejectOldLlmEnv(env: NodeJS.ProcessEnv = process.env): void {
 
 /** True when the value names an LLM provider. */
 export function isLlmProviderName(value: string): value is LlmProviderName {
-  return value === 'soclaas' || value === 'deepseek';
+  return value === 'soclaas' || value === 'deepseek' || value === 'openai';
 }
 
 function slotFromEnv(
   raw: string | undefined,
   name: string,
-  fallback: LlmProviderName,
+  fallback: LlmProviderName | 'none',
   allowNone: boolean,
 ): LlmProviderName | 'none' {
   const value = raw?.trim().toLowerCase();
@@ -523,17 +563,51 @@ function slotFromEnv(
   if (allowNone && value === 'none') return 'none';
   if (isLlmProviderName(value)) return value;
   throw new Error(
-    `Invalid ${name}: ${raw} (choose ${allowNone ? 'soclaas, deepseek or none' : 'soclaas or deepseek'})`,
+    `Invalid ${name}: ${raw} (choose ${allowNone ? 'soclaas, deepseek, openai or none' : 'soclaas, deepseek or openai'})`,
   );
+}
+
+function hasEnvValue(raw: string | undefined): boolean {
+  return (raw ?? '').trim() !== '';
 }
 
 /** Which provider fills the main and backup slots. */
 export function llmSlotsFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): { main: LlmProviderName; backup: LlmProviderName | 'none' } {
+  const hasSoclaas = hasEnvValue(env.SOCLAAS_LLM_API_KEY);
+  const hasOpenAi = hasEnvValue(env.OPENAI_API_KEY);
+  const hasDeepSeek = hasEnvValue(env.FEIFEI_DEEPSEEK_API_KEY);
+
+  let defaultMain: LlmProviderName = 'soclaas';
+  let defaultBackup: LlmProviderName | 'none' = 'deepseek';
+
+  if (hasOpenAi && !hasSoclaas) {
+    defaultMain = 'openai';
+    defaultBackup = hasDeepSeek ? 'deepseek' : 'none';
+  } else if (hasDeepSeek && !hasSoclaas && !hasOpenAi) {
+    defaultMain = 'deepseek';
+    defaultBackup = 'none';
+  } else if (hasSoclaas && !hasDeepSeek) {
+    defaultBackup = hasOpenAi ? 'openai' : 'none';
+  }
+
+  const main = slotFromEnv(env.KAKI_LLM_MAIN, 'KAKI_LLM_MAIN', defaultMain, false) as LlmProviderName;
+  if (hasEnvValue(env.KAKI_LLM_MAIN) && !hasEnvValue(env.KAKI_LLM_BACKUP)) {
+    if (!hasSoclaas && !hasOpenAi && !hasDeepSeek) {
+      defaultBackup = 'deepseek';
+    } else if (main === 'openai') {
+      defaultBackup = hasDeepSeek ? 'deepseek' : hasSoclaas ? 'soclaas' : 'none';
+    } else if (main === 'deepseek') {
+      defaultBackup = hasSoclaas ? 'soclaas' : hasOpenAi ? 'openai' : 'none';
+    } else {
+      defaultBackup = hasDeepSeek ? 'deepseek' : hasOpenAi ? 'openai' : 'none';
+    }
+  }
+
   return {
-    main: slotFromEnv(env.KAKI_LLM_MAIN, 'KAKI_LLM_MAIN', 'soclaas', false) as LlmProviderName,
-    backup: slotFromEnv(env.KAKI_LLM_BACKUP, 'KAKI_LLM_BACKUP', 'deepseek', true),
+    main,
+    backup: slotFromEnv(env.KAKI_LLM_BACKUP, 'KAKI_LLM_BACKUP', defaultBackup, true),
   };
 }
 
@@ -552,21 +626,26 @@ export function providerSettings(
   if (apiKey === undefined || apiKey === '') {
     throw new Error(`kaki llm: ${definition.keyName} is not set (needed by the ${name} provider)`);
   }
+  const defaultSmart =
+    typeof definition.defaultSmartModel === 'function'
+      ? definition.defaultSmartModel(env)
+      : definition.defaultSmartModel;
   return {
     name,
     baseUrl: env[definition.baseEnvName]?.trim() || definition.defaultBaseUrl,
     apiKey,
     model: env[definition.modelEnvName]?.trim() || definition.defaultModel,
-    smartModel: env[definition.smartModelEnvName]?.trim() || definition.defaultSmartModel,
+    smartModel: env[definition.smartModelEnvName]?.trim() || defaultSmart,
     reasoningControl:
-      reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ?? true,
+      reasoningControlFromEnv(env[definition.reasoningEnvName], definition.reasoningEnvName) ??
+      definition.defaultReasoningControl,
   };
 }
 
-/** Every secret the chosen slots and the always-soclaas embeddings need. */
+/** Every secret the chosen main and backup slots need. */
 export function requiredLlmSecrets(env: NodeJS.ProcessEnv = process.env): string[] {
   const slots = llmSlotsFromEnv(env);
-  const names = new Set<string>([LLM_PROVIDERS.soclaas.keyName, LLM_PROVIDERS[slots.main].keyName]);
+  const names = new Set<string>([LLM_PROVIDERS[slots.main].keyName]);
   if (slots.backup !== 'none') names.add(LLM_PROVIDERS[slots.backup].keyName);
   return [...names];
 }
@@ -589,19 +668,39 @@ export function assertLlmEnv(
   return slots;
 }
 
-/** Wrap a main client with its backup, so one failure moves the whole call to the backup model. */
-function withFallback(
-  primary: ReturnType<typeof createOpenAiLlm>,
-  fallback: ReturnType<typeof createOpenAiLlm>,
+const DEFAULT_FALLBACK_COOLDOWN_MS = 60_000;
+
+/** Timing overrides for primary-to-backup fallback cooldown. */
+export interface FallbackOptions {
+  cooldownMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Wrap a main client with its backup. One failure moves the call to the backup model and cools
+ * down the main client briefly so back-to-back calls skip a slow or failing primary.
+ */
+export function withFallback(
+  primary: LlmClient,
+  fallback: LlmClient,
   primaryModel: string,
   fallbackModel: string,
+  { cooldownMs = DEFAULT_FALLBACK_COOLDOWN_MS, now = Date.now }: FallbackOptions = {},
 ): LlmClient {
+  let cooldownUntil = 0;
+
   return {
     async complete(messages, options) {
+      if (now() < cooldownUntil) {
+        return await fallback.complete(messages, options);
+      }
       try {
-        return await primary.complete(messages, options);
+        const reply = await primary.complete(messages, options);
+        cooldownUntil = 0;
+        return reply;
       } catch (error) {
         if (options?.signal?.aborted === true) throw error;
+        cooldownUntil = now() + cooldownMs;
         console.warn(fallbackWarning(primaryModel, error, fallbackModel));
         return await fallback.complete(messages, options);
       }
@@ -616,14 +715,23 @@ function withFallback(
         if (fallback.stream !== undefined) yield* fallback.stream(messages, options);
         return;
       }
+      if (fallback.stream !== undefined && now() < cooldownUntil) {
+        yield* fallback.stream(messages, options);
+        return;
+      }
       let yieldedAny = false;
       try {
         for await (const chunk of primary.stream(messages, options)) {
-          yieldedAny = true;
+          if (!yieldedAny) {
+            yieldedAny = true;
+            cooldownUntil = 0;
+          }
           yield chunk;
         }
+        cooldownUntil = 0;
       } catch (error) {
         if (yieldedAny || options?.signal?.aborted === true || fallback.stream === undefined) throw error;
+        cooldownUntil = now() + cooldownMs;
         console.warn(fallbackWarning(primaryModel, error, fallbackModel));
         yield* fallback.stream(messages, options);
       }
@@ -644,10 +752,15 @@ function clientFromEnv(
   env: NodeJS.ProcessEnv,
   tier: ModelTier,
   timeoutMs: number | undefined,
+  fallbackOptions?: FallbackOptions,
 ): LlmClient | undefined {
   const slots = llmSlotsFromEnv(env);
   const firstChunkMs = positiveIntegerFromEnv(env.KAKI_LLM_FIRST_CHUNK_MS, 'KAKI_LLM_FIRST_CHUNK_MS');
   const idleMs = positiveIntegerFromEnv(env.KAKI_LLM_IDLE_MS, 'KAKI_LLM_IDLE_MS');
+  const envCooldownMs = positiveIntegerFromEnv(
+    env.KAKI_LLM_FALLBACK_COOLDOWN_MS,
+    'KAKI_LLM_FALLBACK_COOLDOWN_MS',
+  );
   const modelOf = (settings: LlmProviderSettings): string =>
     tier === 'smart' ? settings.smartModel : settings.model;
   // A missing key means "no LLM configured"; a malformed setting must still throw by name.
@@ -675,28 +788,38 @@ function clientFromEnv(
     reasoningControl: backupSettings.reasoningControl,
   });
 
-  return withFallback(primary, fallback, modelOf(primarySettings), modelOf(backupSettings));
+  const cooldownMs = fallbackOptions?.cooldownMs ?? envCooldownMs;
+  return withFallback(primary, fallback, modelOf(primarySettings), modelOf(backupSettings), {
+    ...(cooldownMs === undefined ? {} : { cooldownMs }),
+    ...(fallbackOptions?.now === undefined ? {} : { now: fallbackOptions.now }),
+  });
 }
 
 /**
  * The fast client: AI attendees, host cues, the action fit check and the wingman. Each provider
  * uses its own fast model (its `*_LLM_MODEL`).
  */
-export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+export function llmFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackOptions?: FallbackOptions,
+): LlmClient | undefined {
   rejectOldLlmEnv(env);
   const timeoutMs = positiveIntegerFromEnv(env.KAKI_LLM_TIMEOUT_MS, 'KAKI_LLM_TIMEOUT_MS');
-  return clientFromEnv(env, 'fast', timeoutMs);
+  return clientFromEnv(env, 'fast', timeoutMs, fallbackOptions);
 }
 
 /**
  * The smart client: the notetaker and the task-card drafting modules. Each provider uses its own
  * smart model (its `*_LLM_SMART_MODEL`), and it has its own timeout so a longer analysis can finish.
  */
-export function smartLlmFromEnv(env: NodeJS.ProcessEnv = process.env): LlmClient | undefined {
+export function smartLlmFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  fallbackOptions?: FallbackOptions,
+): LlmClient | undefined {
   rejectOldLlmEnv(env);
   const timeoutMs = positiveIntegerFromEnv(
     env.KAKI_LLM_SMART_TIMEOUT_MS ?? env.KAKI_LLM_TIMEOUT_MS,
     'KAKI_LLM_SMART_TIMEOUT_MS',
   );
-  return clientFromEnv(env, 'smart', timeoutMs);
+  return clientFromEnv(env, 'smart', timeoutMs, fallbackOptions);
 }

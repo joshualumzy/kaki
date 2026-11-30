@@ -2,6 +2,7 @@ import {
   llmProviderKeyName,
   llmSlotsFromEnv,
   providerSettings,
+  redactSecrets,
   rejectOldLlmEnv,
 } from '../../services/llm';
 
@@ -9,44 +10,122 @@ const EMBED_TIMEOUT_MS = 120_000;
 const CHAT_TIMEOUT_MS = 120_000;
 const EMBED_BATCH_SIZE = 16;
 
-/** The school gateway's OpenAI-compatible settings. */
+/** OpenAI-compatible chat and optional embedding settings for workspace search. */
 export interface GatewayConfig {
   baseUrl: string;
   apiKey: string;
   embedBaseUrl?: string;
   embedApiKey?: string;
   chatModel: string;
-  embedModel: string;
+  embedModel?: string;
   /** Ask the model for this many dimensions (models that can shorten their output, e.g. qwen3-embedding). */
   embedDimensions?: number;
 }
 
-const DEFAULT_EMBED_MODEL = 'qwen3-embedding';
+/** Supported embedding providers, or `'none'` for Postgres full-text search only. */
+export type EmbedProviderSetting = 'soclaas' | 'openai' | 'none';
 
-/** The missing secret names: the main LLM's key and the soclaas key that embeddings always use. */
-export function missingGatewayEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-  const required = new Set<string>(['SOCLAAS_LLM_API_KEY']);
-  const slots = llmSlotsFromEnv(env);
-  required.add(llmProviderKeyName(slots.main));
-  return [...required].filter((key) => (env[key] ?? '').trim() === '');
+const DEFAULT_SOCLAAS_EMBED_MODEL = 'qwen3-embedding';
+const DEFAULT_OPENAI_EMBED_MODEL = 'text-embedding-3-small';
+
+/** The official OpenAI endpoint is the only chat base URL known to also serve embeddings by default. */
+function isOfficialOpenAiBaseUrl(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).host === 'api.openai.com';
+  } catch {
+    return false;
+  }
 }
 
-/** Read the gateway settings, or undefined when the keys are not configured. */
+function parseEmbedProvider(raw: string | undefined): EmbedProviderSetting | undefined {
+  const value = raw?.trim().toLowerCase();
+  if (value === undefined || value === '') return undefined;
+  if (value === 'soclaas' || value === 'openai' || value === 'none') return value;
+  throw new Error(`Invalid KAKI_EMBED_PROVIDER: ${raw} (choose soclaas, openai or none)`);
+}
+
+/** True when `config` carries an active embedding endpoint and key. */
+export function embeddingsEnabled(config: GatewayConfig | undefined): boolean {
+  return (
+    config !== undefined &&
+    typeof config.embedBaseUrl === 'string' &&
+    config.embedBaseUrl.trim() !== '' &&
+    typeof config.embedApiKey === 'string' &&
+    config.embedApiKey.trim() !== ''
+  );
+}
+
+/** The missing secret names: only the chosen main LLM provider's key is required for search. */
+export function missingGatewayEnv(env: NodeJS.ProcessEnv = process.env): string[] {
+  const slots = llmSlotsFromEnv(env);
+  const key = llmProviderKeyName(slots.main);
+  return (env[key] ?? '').trim() === '' ? [key] : [];
+}
+
+/** Read the gateway settings, or undefined when the main LLM key is not configured. */
 export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayConfig | undefined {
   rejectOldLlmEnv(env);
+  const embedProvider = parseEmbedProvider(env.KAKI_EMBED_PROVIDER);
+  const rawDimensions = env.KAKI_EMBED_DIMENSIONS?.trim();
+  if (rawDimensions !== undefined && rawDimensions !== '') {
+    parseEmbedDimensions(rawDimensions);
+  }
   if (missingGatewayEnv(env).length > 0) return undefined;
   const slots = llmSlotsFromEnv(env);
   const chat = providerSettings(slots.main, env);
-  const soclaas = providerSettings('soclaas', env);
+
+  const hasSoclaas = (env.SOCLAAS_LLM_API_KEY ?? '').trim() !== '';
+  const hasOpenAi = (env.OPENAI_API_KEY ?? '').trim() !== '';
+
+  let embedBaseUrl: string | undefined;
+  let embedApiKey: string | undefined;
+  let embedModel: string | undefined;
+  let embedDimensions: number | undefined;
+
+  if (embedProvider === 'none') {
+    embedBaseUrl = undefined;
+    embedApiKey = undefined;
+  } else if ((embedProvider === undefined || embedProvider === 'soclaas') && hasSoclaas) {
+    const soclaas = providerSettings('soclaas', env);
+    embedBaseUrl = soclaas.baseUrl.replace(/\/+$/, '');
+    embedApiKey = soclaas.apiKey;
+    embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_SOCLAAS_EMBED_MODEL;
+    embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+  } else if ((embedProvider === undefined || embedProvider === 'openai') && hasOpenAi) {
+    const openai = providerSettings('openai', env);
+    // A custom chat endpoint may not serve text-embedding-3-small, so embeddings only start by
+    // default on the official api.openai.com; elsewhere they need an explicit opt-in, and search
+    // stays on Postgres full-text with one message saying how to turn them on.
+    const autoEmbedAllowed =
+      isOfficialOpenAiBaseUrl(openai.baseUrl) || (env.KAKI_EMBED_MODEL?.trim() ?? '') !== '';
+    if (embedProvider === 'openai' || autoEmbedAllowed) {
+      embedBaseUrl = openai.baseUrl.replace(/\/+$/, '');
+      embedApiKey = openai.apiKey;
+      embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_OPENAI_EMBED_MODEL;
+      embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+    } else {
+      console.info(
+        'kaki knowledge: OPENAI_BASE_URL is a custom endpoint, so company search runs Postgres full-text only. ' +
+          'Set KAKI_EMBED_PROVIDER=openai (and KAKI_EMBED_MODEL if the endpoint serves another embedding model) to enable embeddings.',
+      );
+    }
+  }
+
+  // An explicitly chosen provider whose key is absent must not silently degrade to full-text search.
+  if (embedBaseUrl === undefined && embedProvider !== undefined && embedProvider !== 'none') {
+    console.warn(
+      `kaki knowledge: KAKI_EMBED_PROVIDER=${embedProvider} is set but ${llmProviderKeyName(embedProvider)} is missing or empty; company search runs Postgres full-text only.`,
+    );
+  }
+
   return {
     baseUrl: chat.baseUrl.replace(/\/+$/, ''),
     apiKey: chat.apiKey,
-    // Embeddings always use the soclaas provider, whatever fills the chat slots.
-    embedBaseUrl: soclaas.baseUrl.replace(/\/+$/, ''),
-    embedApiKey: soclaas.apiKey,
+    embedBaseUrl,
+    embedApiKey,
     chatModel: chat.model,
-    embedModel: env.KAKI_EMBED_MODEL || DEFAULT_EMBED_MODEL,
-    embedDimensions: parseEmbedDimensions(env.KAKI_EMBED_DIMENSIONS ?? '1024'),
+    ...(embedModel === undefined ? {} : { embedModel }),
+    ...(embedDimensions === undefined ? {} : { embedDimensions }),
   };
 }
 
@@ -60,7 +139,9 @@ function parseEmbedDimensions(raw: string): number {
 
 function requireConfig(config: GatewayConfig | undefined): GatewayConfig {
   if (config === undefined) {
-    throw new Error(`Company search needs the soclaas key and the main provider's key (${missingGatewayEnv().join(', ') || 'not configured'})`);
+    throw new Error(
+      `Company search needs the main LLM provider's key (${missingGatewayEnv().join(', ') || 'not configured'})`,
+    );
   }
   return config;
 }
@@ -72,6 +153,9 @@ async function postJson<T>(
   label: string,
   timeoutMs: number,
 ): Promise<T> {
+  // The configured keys must never ride out in an error message, whatever the gateway echoes back.
+  const redact = (text: string): string =>
+    redactSecrets(text, [config.apiKey, config.embedApiKey].filter((key): key is string => typeof key === 'string'));
   let response: Response;
   try {
     response = await fetch(`${config.baseUrl}${path}`, {
@@ -84,19 +168,20 @@ async function postJson<T>(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    throw new Error(`${label}: request to ${path} failed: ${error instanceof Error ? error.message : String(error)}`, {
-      cause: error,
-    });
+    throw new Error(
+      redact(`${label}: request to ${path} failed: ${error instanceof Error ? error.message : String(error)}`),
+      { cause: error },
+    );
   }
 
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`${label}: HTTP ${response.status} ${response.statusText}: ${text.slice(0, 500)}`);
+    throw new Error(`${label}: HTTP ${response.status} ${response.statusText}: ${redact(text).slice(0, 500)}`);
   }
   try {
     return JSON.parse(text) as T;
   } catch (error) {
-    throw new Error(`${label}: response was not JSON: ${text.slice(0, 200)}`, { cause: error });
+    throw new Error(`${label}: response was not JSON: ${redact(text).slice(0, 200)}`, { cause: error });
   }
 }
 
@@ -118,12 +203,15 @@ export async function embedTexts(
   texts: string[],
 ): Promise<number[][]> {
   const config = requireConfig(rawConfig);
+  if (!embeddingsEnabled(config)) {
+    throw new Error('Company search embeddings are disabled (no embedding provider configured)');
+  }
   if (texts.length === 0) return [];
 
   const embedConfig: GatewayConfig = {
     ...config,
-    baseUrl: config.embedBaseUrl ?? config.baseUrl,
-    apiKey: config.embedApiKey ?? config.apiKey,
+    baseUrl: config.embedBaseUrl!,
+    apiKey: config.embedApiKey!,
   };
   const result: number[][] = [];
   for (let start = 0; start < texts.length; start += EMBED_BATCH_SIZE) {

@@ -1,4 +1,4 @@
-# Installed on the VM as /etc/systemd/system/kaki-backup.service (see deploy/backup/README.md).
+# Installed on the server as /etc/systemd/system/kaki-backup.service (see deploy/backup/README.md).
 [Unit]
 Description=Kaki nightly Postgres backup
 Wants=network-online.target
@@ -8,7 +8,7 @@ After=network-online.target docker.service
 Type=oneshot
 User=root
 UMask=0077
-Environment=KAKI_APP_DIR=/home/azureuser/app
+Environment=KAKI_APP_DIR=/opt/kaki
 # Optional overrides: KAKI_APP_DIR, KAKI_BACKUP_DIR, KAKI_BACKUP_KEEP_DAYS, KAKI_ENV_FILE,
 # KAKI_COMPOSE_FILE.
 EnvironmentFile=-/etc/kaki-backup.env

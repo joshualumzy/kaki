@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Nightly Postgres backup for the Kaki VM. Runs pg_dump inside the compose Postgres container,
+# Nightly Postgres backup for a self-hosted Kaki server. Runs pg_dump inside the compose Postgres container,
 # using the POSTGRES_URL from the server's own env file, writes a compressed dump to a root-only
 # directory, keeps dumps from the last 7 days and removes older ones. Any failure exits non-zero and is visible
 # in journalctl.
 set -euo pipefail
 umask 077
 
-APP_DIR="${KAKI_APP_DIR:-/home/azureuser/app}"
+APP_DIR="${KAKI_APP_DIR:-/opt/kaki}"
 BACKUP_DIR="${KAKI_BACKUP_DIR:-/var/backups/kaki}"
 KEEP_DAYS="${KAKI_BACKUP_KEEP_DAYS:-7}"
 ENV_FILE="${KAKI_ENV_FILE:-$APP_DIR/.env}"

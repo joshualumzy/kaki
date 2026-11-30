@@ -481,18 +481,26 @@ describe('meetings API', () => {
     }
   });
 
-  it('lets the owner of an ended sample-workspace meeting read its minutes, and no one else', async () => {
+  it('lets the owner of an ended sample-workspace meeting read its minutes and tick its to-dos, while keeping wiki publishing off', async () => {
     const { base, store, meetings } = await buildApp();
     const ada = await signInAs(store, 'Ada');
     const ben = await signInAs(store, 'Ben');
     const meeting = await createMeeting(base, ada.cookie, SAMPLE_WORKSPACE_ID, 'Sample chat');
     await meetings.markEnded!(meeting.id, new Date().toISOString());
-    await meetings.saveMinutes!(meeting.id, { minutes: 'We agreed.', todos: [] });
+    await meetings.saveMinutes!(meeting.id, {
+      minutes: 'We agreed.',
+      todos: [{ id: 'todo-1', title: 'Order beans', owner: 'Chef', status: 'SUGGESTED', done: false }],
+    });
     const path = `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${meeting.id}/minutes`;
 
     const owner = await request(base, path, { cookie: ada.cookie });
     expect(owner.status).toBe(200);
-    expect(await owner.json()).toMatchObject({ minutes: 'We agreed.', canEdit: false });
+    expect(await owner.json()).toMatchObject({
+      minutes: 'We agreed.',
+      canEdit: true,
+      canPublish: false,
+      wikiConnected: false,
+    });
     expect((await request(base, path, { cookie: ben.cookie })).status).toBe(404);
 
     const benMeeting = await createMeeting(base, ben.cookie, SAMPLE_WORKSPACE_ID, 'Ben chat');
@@ -507,12 +515,27 @@ describe('meetings API', () => {
     expect((await benList.json()) as Array<{ id: string }>).toEqual([
       expect.objectContaining({ id: benMeeting.id, title: 'Ben chat', status: 'ended' }),
     ]);
-    // The sample workspace stays read-only otherwise: its to-dos cannot be edited.
+
+    // The owner can tick to-dos on their own ended sample meeting, while non-owners get 404 and publishing stays 403.
+    const ticked = await request(
+      base,
+      `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${meeting.id}/todos/todo-1`,
+      { method: 'POST', cookie: ada.cookie, body: { done: true } },
+    );
+    expect(ticked.status).toBe(200);
+    expect(await ticked.json()).toMatchObject({ todos: [{ id: 'todo-1', done: true }] });
     expect(
       (await request(
         base,
-        `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${meeting.id}/todos/any`,
-        { method: 'POST', cookie: ada.cookie, body: { done: true } },
+        `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${meeting.id}/todos/todo-1`,
+        { method: 'POST', cookie: ben.cookie, body: { done: false } },
+      )).status,
+    ).toBe(404);
+    expect(
+      (await request(
+        base,
+        `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${meeting.id}/minutes/publish`,
+        { method: 'POST', cookie: ada.cookie },
       )).status,
     ).toBe(403);
   });

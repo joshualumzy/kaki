@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionDraft, KakiEvent, Task } from '@kaki/shared';
-import { createActionModule } from '../../src/action/runner';
+import { createActionModule, plainReason } from '../../src/action/runner';
 import { roleAudience } from '../../src/core/audience';
 import type { Hub } from '../../src/core/hub';
 import { createTaskStore, type TaskStore } from '../../src/meeting/tasks';
@@ -169,5 +169,49 @@ describe('action runner unconfigured tool guard', () => {
     expect(failed.error).toBe(reason);
     expect(draftSpy).not.toHaveBeenCalled();
     expect(runSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('plainReason error categories', () => {
+  it.each([
+    ['ECONNREFUSED', new Error('connect ECONNREFUSED 127.0.0.1:1025')],
+    ['ENOTFOUND', new Error('getaddrinfo ENOTFOUND mailpit.local')],
+    [
+      'EHOSTUNREACH in cause',
+      new TypeError('fetch failed', { cause: new Error('connect EHOSTUNREACH 10.0.0.8:80') }),
+    ],
+  ])('claims nothing was sent only on definite pre-connection error (%s)', (_label, error) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(plainReason(error, 'The mail server')).toBe(
+      "Couldn't reach the mail server. Nothing was sent. Press Retry.",
+    );
+  });
+
+  it.each([
+    ['ETIMEDOUT', new Error('connect ETIMEDOUT 10.0.0.8:1025')],
+    ['ECONNRESET', new Error('read ECONNRESET')],
+    [
+      'UND_ERR_HEADERS_TIMEOUT code',
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }),
+      }),
+    ],
+    ['TimeoutError', new DOMException('The operation was aborted due to timeout', 'TimeoutError')],
+    ['timed out message', new Error('Request timed out after 10000 ms')],
+  ])('warns against duplicate sends on ambiguous timeout or reset (%s)', (_label, error) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(plainReason(error, 'Gitea')).toBe(
+      "Lost contact with Gitea before it confirmed. Check Gitea before pressing Retry so it isn't sent twice.",
+    );
+  });
+
+  it('asks the person to check the service on other errors instead of claiming nothing was sent', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(plainReason(new Error('550 mailbox unavailable'), 'the mail server')).toBe(
+      'Something went wrong with the mail server. Check the mail server before pressing Retry.',
+    );
+    expect(plainReason(new TypeError('fetch failed'), 'Mattermost')).toBe(
+      'Something went wrong with Mattermost. Check Mattermost before pressing Retry.',
+    );
   });
 });

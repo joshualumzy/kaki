@@ -6,6 +6,11 @@ export interface AttemptLimiter {
   recordAttempt(key: string): void;
   /** Count one wrong attempt for the key. */
   recordFailure(key: string): void;
+  /**
+   * Give back one recorded attempt for the key, for a reservation that turned out to be a
+   * success. Earlier failures stay counted; a key left at zero leaves the window entirely.
+   */
+  release(key: string): void;
   /** Forget the key's failures, for example after it finally got the answer right. */
   clear(key: string): void;
   /** Forget every key, when the feature that owns the limiter shuts down. */
@@ -69,6 +74,17 @@ export function createAttemptLimiter({
     },
     recordFailure(key) {
       record(key);
+    },
+    release(key) {
+      const at = now();
+      const window = windows.get(key);
+      if (window === undefined) return;
+      if (window.resetAt <= at) {
+        windows.delete(key);
+        return;
+      }
+      window.count -= 1;
+      if (window.count <= 0) windows.delete(key);
     },
     clear(key) {
       windows.delete(key);

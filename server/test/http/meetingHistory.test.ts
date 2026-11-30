@@ -5,6 +5,7 @@ import { createAuth } from '../../src/auth/module';
 import { hashToken } from '../../src/auth/password';
 import { createMemoryAuthStore, type AuthStore, type UserRecord } from '../../src/auth/store';
 import { createMemoryMeetingStore } from '../../src/meeting/registry';
+import { SAMPLE_WORKSPACE_ID } from '../../src/workspace/constants';
 import { testScenario } from '../fixtures/scenario';
 import { portOf } from '../helpers';
 
@@ -194,5 +195,56 @@ describe('workspace meeting history API', () => {
       { cookie: ada.cookie },
     );
     expect(response.status).toBe(404);
+  });
+
+  it('lets the sample-workspace meeting owner tick their own to-dos while keeping wiki publishing off', async () => {
+    const { base, store, meetings } = await buildApp();
+    const ada = await signInAs(store, 'Ada');
+    const ben = await signInAs(store, 'Ben');
+    const endedId = await endedMeetingWithMinutes({
+      store,
+      meetings,
+      owner: ada,
+      workspaceId: SAMPLE_WORKSPACE_ID,
+    });
+
+    const minutes = await request(
+      base,
+      `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${endedId}/minutes`,
+      { cookie: ada.cookie },
+    );
+    expect(minutes.status).toBe(200);
+    expect(await minutes.json()).toMatchObject({
+      id: endedId,
+      canEdit: true,
+      canPublish: false,
+      wikiConnected: false,
+      todos: [{ id: 'task-1', done: false }],
+    });
+
+    const toggle = await request(
+      base,
+      `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${endedId}/todos/task-1`,
+      { method: 'POST', cookie: ada.cookie, body: { done: true } },
+    );
+    expect(toggle.status).toBe(200);
+    expect(await toggle.json()).toMatchObject({ todos: [{ id: 'task-1', done: true }] });
+
+    expect(
+      (
+        await request(
+          base,
+          `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${endedId}/todos/task-1`,
+          { method: 'POST', cookie: ben.cookie, body: { done: false } },
+        )
+      ).status,
+    ).toBe(404);
+
+    const publish = await request(
+      base,
+      `/api/workspaces/${SAMPLE_WORKSPACE_ID}/meetings/${endedId}/minutes/publish`,
+      { method: 'POST', cookie: ada.cookie },
+    );
+    expect(publish.status).toBe(403);
   });
 });

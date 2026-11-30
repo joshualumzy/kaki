@@ -6,11 +6,12 @@ export async function ensureAuthSchema(pool: Pool): Promise<void> {
     create table if not exists users (
       id text primary key,
       email text not null unique,
-      password_hash text not null,
+      password_hash text,
       created_at timestamptz not null default now()
     )
   `);
-  // Google is the product sign-in; an account row has no password of its own.
+  // Accounts may sign in with Google, email and password, or the local loopback owner.
+  await pool.query('alter table users add column if not exists password_hash text');
   await pool.query('alter table users add column if not exists google_sub text');
   await pool.query('alter table users add column if not exists name text');
   await pool.query('alter table users add column if not exists picture text');
@@ -143,7 +144,7 @@ export async function ensureWorkspaceToolsSchema(pool: Pool): Promise<void> {
   await pool.query(`
     create table if not exists workspace_tools (
       workspace_id text not null,
-      kind text not null check (kind in ('mattermost', 'gitea', 'wiki', 'email', 'calendar')),
+      kind text not null check (kind in ('mattermost', 'gitea', 'wiki', 'email', 'calendar', 'mcp')),
       settings jsonb not null,
       secret bytea not null,
       iv bytea not null,
@@ -154,6 +155,35 @@ export async function ensureWorkspaceToolsSchema(pool: Pool): Promise<void> {
       last_ok_at timestamptz,
       primary key (workspace_id, kind)
     )
+  `);
+  // Replace the kind check safely: older tables named it workspace_tools_kind_check without the
+  // `mcp` kind (or carry a differently named check), so find every check that mentions `kind`
+  // and drop the ones that do not allow it yet.
+  await pool.query(`
+    do $$
+    declare
+      found record;
+    begin
+      for found in
+        select conname, pg_get_constraintdef(oid) as definition
+          from pg_constraint
+         where conrelid = 'workspace_tools'::regclass
+           and contype = 'c'
+           and pg_get_constraintdef(oid) like '%kind%'
+      loop
+        if found.definition not like '%mcp%' then
+          execute format('alter table workspace_tools drop constraint %I', found.conname);
+        end if;
+      end loop;
+      if not exists (
+        select 1 from pg_constraint
+         where conrelid = 'workspace_tools'::regclass
+           and conname = 'workspace_tools_kind_check'
+      ) then
+        alter table workspace_tools add constraint workspace_tools_kind_check
+          check (kind in ('mattermost', 'gitea', 'wiki', 'email', 'calendar', 'mcp'));
+      end if;
+    end $$;
   `);
   // A saved tool row cannot outlive its workspace. NOT VALID keeps an old deployment's orphaned
   // rows (if any) from blocking startup while every new write is still checked by the database.

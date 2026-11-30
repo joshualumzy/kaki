@@ -1,13 +1,13 @@
 # Kaki
 
-A meeting assistant that gives every seat a private wingman.
+Open-source meeting assistant that gives every seat a private wingman.
 
-[Try Kaki](https://green-sky-0c9a41800.4.azurestaticapps.net) · [Demo video](#demo-video) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Setup automation](#setup-automation) · [Contents](#contents) · [Poster](docs/poster/kaki-a1-poster.pdf)
+[Demo video](#demo-video) · [Highlights](#highlights) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Setup automation](#setup-automation) · [Self-hosting](#self-hosting) · [Testing and evaluation](#testing-and-evaluation) · [Credits](#credits) · [Poster](docs/poster/kaki-a1-poster.pdf)
 
 ![Kaki meeting room](docs/images/meeting-room.png)
 *A team meeting in progress: the owner and a guest, with Kaki's agenda, live transcript and a follow-up card in the side panel.*
 
-Kaki (Singlish for "buddy" or "one of us") helps a small team run a meeting and finish the work it creates. Each person holds their own seat with a private wingman, while a neutral host keeps the clock and the notes. Follow-ups become to-do cards that a person can hand to Kaki to draft, and the minutes and to-dos stay in the workspace after the meeting ends. A practice meeting, where AI colleagues fill the other seats, is one click away at `/practice` with no sign-in.
+Kaki (Singlish for "buddy" or "one of us") helps a small team run a meeting and finish the work it creates. Each person holds their own seat with a private wingman, while a neutral host keeps the clock and the notes. Follow-ups become to-do cards that a person can hand to Kaki to draft, and the minutes and to-dos stay in the workspace after the meeting ends. A simulated demo meeting at `/practice`, where AI colleagues from Nanyang Kopi fill the other seats, lets anyone try Kaki locally or on a self-hosted server with no sign-in.
 
 ## Demo video
 
@@ -17,136 +17,77 @@ https://github.com/user-attachments/assets/6a727e9f-396f-4da2-aadc-c5a6068e127c
 
 ## Highlights
 
-- Sign in with Google to get a personal workspace; Nanyang Kopi, a ready-made read-only workspace for a fictional café chain with its tools already connected, lets anyone try Kaki without connecting their own.
-- A workspace connects Mattermost, Gitea, a wiki, email and a calendar, stores their logins encrypted, and tests each connection with one button.
-- A meeting can start now or be scheduled, with an agenda that is typed, drafted by Tell Kaki or taken from the calendar.
-- Guests join by link or QR code under their own name, without an account.
-- Many meetings run at once, each with its own notes, transcript and cards.
-- Every person's wingman answers "what did I miss?" from the meeting first and then from workspace records, with sources and dates.
-- In a real meeting, the owner sees who has not spoken yet, silent people get a private catch-up, and the next named owner is warned before their item, at the pace set in setup.
-- A to-do card can be done for you: Kaki drafts the issue, post, email, wiki page or calendar event, and nothing is written until a person approves it.
-- After the meeting, the workspace keeps the minutes and to-dos, with Copy, Download and a tick for each to-do.
-- Meetings are speech only, and the layout works on a phone.
-- A signed-in person can delete their account and everything in it; the [privacy policy](https://green-sky-0c9a41800.4.azurestaticapps.net/privacy.html) says what Kaki keeps.
+- Sign in with Google to get a personal workspace; Nanyang Kopi, a built-in read-only sample workspace for a fictional cafe chain with its tools pre-connected, lets anyone explore Kaki before connecting their own tools.
+- A workspace connects Mattermost, Gitea, Wiki.js, email and a CalDAV calendar, stores their logins encrypted with AES-256-GCM, and tests each connection with one button.
+- A meeting can start immediately or be scheduled, with an agenda typed by hand, drafted by Tell Kaki or imported from the calendar.
+- Guests join by link or six-character meeting code (or QR code) under their own name, with no account required.
+- One server runs multiple meetings at once, each with its own notes, transcript, tasks and per-seat WebSocket audience.
+- Every person's wingman answers "what did I miss?" and role-aware questions from the live meeting first and workspace records second, citing sources and dates. Guests receive answers from the meeting only.
+- In a team meeting, the owner sees who has not spoken yet, quiet attendees get a private catch-up, and the next item's owner gets a heads-up at the pace configured in setup.
+- Follow-up cards draft Gitea issues, Mattermost posts, emails, wiki pages or calendar events, and check each draft against its source line. Nothing is written until the assigned person approves it.
+- Any room can go off the record at any time; words spoken off the record are excluded from transcription, analysis and storage.
+- After the meeting, the workspace keeps the minutes and to-dos with Copy, Download and completion checkboxes.
+- Meetings are speech-driven, the layout adapts to phone screens, and any signed-in user can delete their account and all associated data (`/privacy` explains what Kaki stores).
 
 ## Screenshots
 
 <table>
   <tr>
-    <td align="center"><img src="docs/images/landing.png" alt="Kaki landing page" width="420"><br><sub>Choose a team meeting or a practice meeting.</sub></td>
+    <td align="center"><img src="docs/images/landing.png" alt="Kaki landing page" width="420"><br><sub>Choose a team meeting or the simulated practice demo.</sub></td>
     <td align="center"><img src="docs/images/phone-join.png" alt="Kaki join screen on a phone" width="260"><br><sub>The join screen on a phone.</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/phone-room.png" alt="Kaki meeting room on a phone" width="260"><br><sub>The same meeting on a guest's phone.</sub></td>
     <td align="center"><img src="docs/images/minutes.png" alt="Kaki meeting minutes in the workspace" width="420"><br><sub>The minutes and to-dos stay in the workspace after the meeting.</sub></td>
   </tr>
-  <tr>
-    <td align="center" colspan="2"><img src="docs/images/waking.png" alt="Kaki start page waking the cloud server" width="420"><br><sub>The always-on start page wakes the cloud server on demand.</sub></td>
-  </tr>
 </table>
-
-## Team
-
-| Name | Matriculation number | Area |
-| --- | --- | --- |
-| Xiao Xiao | A0332142W | Kaki Host |
-| Joshua Lum Zi Yuan | A0108499N | Kaki Wingman |
 
 ## Contents
 
-1. [Try it](#try-it)
-2. [Problem statement](#problem-statement)
-3. [Architecture](#architecture)
-4. [Front-end features](#front-end-features) and [Back-end features](#back-end-features)
-5. [Sign-in and sessions](#sign-in-and-sessions)
-6. [Setup automation](#setup-automation)
-7. [Integration with third-party services](#integration-with-third-party-services)
-8. [Usability and invalid-input handling](#usability-and-invalid-input-handling)
-9. [Code structure and library components](#code-structure-and-library-components), [Built with React](#built-with-react) and [Technology choices](#technology-choices)
-10. [Testing and evaluation](#testing-and-evaluation)
-11. [Open source and licensing](#open-source-and-licensing) and [Borrowed code and credits](#borrowed-code-and-credits)
-12. [Competitors](#competitors) and [Business model](#business-model)
-13. [Project management](#project-management)
-14. [Repository structure](#repository-structure)
-15. [Sources](#sources)
+1. [Why Kaki](#why-kaki)
+2. [Architecture](#architecture)
+3. [How a meeting works](#how-a-meeting-works)
+4. [Sign-in, security and privacy](#sign-in-security-and-privacy)
+5. [Setup automation](#setup-automation)
+6. [Self-hosting](#self-hosting)
+7. [Integrations](#integrations)
+8. [Testing and evaluation](#testing-and-evaluation)
+9. [Repository structure](#repository-structure)
+10. [Open source and licensing](#open-source-and-licensing)
+11. [Credits](#credits)
 
-## Try it
+## Why Kaki
 
-Start at **[green-sky-0c9a41800.4.azurestaticapps.net](https://green-sky-0c9a41800.4.azurestaticapps.net)**. This start page is always on. Kaki itself runs on an Azure virtual machine (VM) that switches itself off when idle, so it costs nothing between meetings. If the VM is off, choosing an option on the start page wakes it, which takes a minute or two.
+Running a meeting means presenting, watching the clock, keeping the agenda moving and recording who agreed to do what. When the person who knows an answer stays quiet, an open question can stall the room or get lost after the call.
 
-<img src="docs/images/diagrams/cloud-wake.svg" alt="How the start page wakes the VM and how the VM switches itself off when idle" width="100%">
+Most meeting tools treat a call as a single recording and produce one shared recap at the end. The harder problems happen while the call is live: keeping overlapping speakers separate, knowing when to stay quiet, delivering the right context to one seat without interrupting everyone else, and writing follow-ups into external tools only after a human checks them.
 
-*The start page wakes the VM on demand; a timer on the VM switches it off again when nobody is around.*
-
-- The start page's two small functions can only read the VM's state and start it.
-- Every 5 minutes a check on the VM reads Kaki's idle state from a route only the VM itself can reach.
-- The VM switches itself off after 60 minutes with nobody connected, or after 2 hours with nobody speaking or clicking (a forgotten open tab).
-- If the check cannot read Kaki's state, the VM stays on and switches off only after 2 hours of that.
-- A meeting cut off this way is saved and comes back when the VM wakes.
-
-### A team meeting
-
-1. Sign in with Google. The account menu lists your personal workspace and the read-only Nanyang Kopi workspace.
-2. In a workspace, connect the tools you want (Mattermost, Gitea, wiki, email, calendar), or use the ones already connected in Nanyang Kopi.
-3. Open New meeting, describe the meeting to Tell Kaki or take the agenda from your calendar, then start it now or schedule it.
-4. Share the invite link or QR code. Guests join from any browser, including a phone, under their own name.
-
-Each person has their own seat under their own name (two people called Sam show as "Sam" and "Sam (2)"), and no AI colleagues join. The room can go off the record, anyone can leave and rejoin, and the owner or an admin can end the meeting for everyone.
-
-### A practice meeting
-
-Open [/practice](https://kaki.southeastasia.cloudapp.azure.com/practice). Each visitor gets their own room, the AI colleagues take the other seats, and the visitor takes part by speaking. A signed-in visitor keeps the minutes and to-dos in their own Nanyang Kopi history; a signed-out visitor who approves the minutes can read them on the Nanyang Kopi wiki, and is invited to sign in to keep future meetings.
-
-### Links and logins
-
-| What | Where | Login |
-| --- | --- | --- |
-| Kaki app (workspaces and team meetings) | [kaki.southeastasia.cloudapp.azure.com](https://kaki.southeastasia.cloudapp.azure.com) | Sign in with Google |
-| Practice meeting with AI colleagues | [/practice](https://kaki.southeastasia.cloudapp.azure.com/practice) | None |
-| Wiki.js | [Port 8081](http://kaki.southeastasia.cloudapp.azure.com:8081) | `demo` / `demo` |
-| Gitea | [Port 8082](http://kaki.southeastasia.cloudapp.azure.com:8082) | `demo` / `demo`, or `wei-ling`, `arjun`, `mei`, `daniel` with password `demo` |
-| Mattermost | [Port 8443](https://kaki.southeastasia.cloudapp.azure.com:8443) | `demo` / `demo`, or `weiling`, `arjun`, `mei`, `daniel` with password `demo` |
-| Mailpit inbox | [Port 8084](http://kaki.southeastasia.cloudapp.azure.com:8084) | None |
-| Radicale calendar | [Port 5232](http://kaki.southeastasia.cloudapp.azure.com:5232) | `demo` / `demo` |
-
-These are shared accounts on the hosted stack, and they hold only the fictional company's data.
-
-The fictional colleague Wei Ling is `wei-ling` in Gitea and `weiling` in Mattermost, because the seed creates each tool's admin account under the name that tool accepts (`docker/seed/env.ts`). To run Kaki on your own machine, see [Setup automation](#setup-automation).
-
-## Problem statement
-
-A meeting host has to present, watch the clock, keep the agenda and record who agreed to do what, and a hybrid meeting makes each of those harder. When the person who knows the answer stays quiet, the question can sit open for the rest of the call.
-
-Zoom AI Companion 3.0 drafts tasks and emails inside Zoom, and Otter.ai Live Assist gives private coaching tips while the call runs. The harder problems are deciding when to stay silent, who needs which fact, and how to write into another system without surprising anyone. Kaki splits those jobs between a neutral host, a private wingman for each participant and an action agent that writes into the team's own tools.
-
-The hard problems are overlapping speech, timing and privacy. Several people can talk at once, and each microphone is transcribed separately, so the transcript has to keep their lines apart. A follow-up should not be sent until its agenda item is settled, and a private card must reach only one seat. In a practice meeting the AI colleagues have to take turns and stop when someone interrupts. A real meeting adds many people at once, guests with no account, and a room that can go off the record.
-
-We think private help during a live meeting will become as ordinary as the automatic recap is today, and that teams will expect a meeting to leave finished work behind.
+Kaki splits that work across three server-side agents: a shared host for the room, a private wingman per seat, and an action runner gated on human approval.
 
 ## Architecture
 
 <img src="docs/images/diagrams/architecture.svg" alt="Kaki architecture: browsers, web app, Kaki server with its three agents, data stores, company tools, LiveKit and the NPC runner" width="100%">
 
-*Browsers talk only to the Kaki server and to LiveKit; every model, speech and company-tool call is made on the server side.*
+*Browsers talk only to the Kaki server and to LiveKit; every model, speech and company-tool call happens on the server.*
 
-The browser holds no API keys. It reaches LiveKit, the real-time audio server, with a room token issued by the Kaki server. Every LLM call, Azure Speech call and company-tool write is made by the server or by the AI runner (the NPC runner in the table below).
+The browser holds no API keys. It connects to LiveKit (the real-time WebRTC audio server) using a short-lived room token issued by the Kaki server. Every LLM call, Azure Speech call and external tool write runs in the Kaki server or the room runner.
 
-One server process runs many meetings. The meeting registry loads each meeting on demand, gives it its own notes, transcript, tasks and socket audience, and caps how many are open at once. Meeting state is saved to Postgres, so a restart restores each meeting where it was. Company records sit in the same database, with pgvector (a Postgres extension for similarity search over embeddings), so a question can match a record by meaning as well as by its words.
+One server process hosts multiple concurrent meetings. The meeting registry loads each meeting on demand, isolates its notes, transcript, tasks and WebSocket audience, and caps open rooms via `KAKI_MAX_OPEN_MEETINGS` (default 10). Meeting state persists to PostgreSQL so a server restart restores in-progress rooms. Workspace knowledge chunks live in the same database with `pgvector` for hybrid semantic and full-text search.
 
-| Agent | What it does | Code |
+| Component | Responsibility | Code |
 | --- | --- | --- |
-| Kaki Host | Runs the agenda clock, keeps the meeting record, finds open questions and follow-ups, dispatches work to the right person and triggers the closing summary. | `server/src/host/` |
-| Kaki Wingman | A private helper for one person. It answers "what did I miss?" and other questions from the meeting first and the workspace second, notes a to-do given to them, flags a direct question they must answer, and surfaces a record that answers or contradicts the discussion. Guests get meeting-only answers. | `server/src/wingman/` |
-| Kaki Action | Drafts an issue, post, email, wiki page or calendar event after a person presses Do it for me or claims the task, and runs it once they approve. At the end it drafts the minutes for a person to approve before anything is written to the wiki. | `server/src/action/` |
-| NPC runner and Director | The runner joins every room as a silent listener for speech-to-text (STT). In a practice meeting it also plays the AI colleagues, which the code calls NPCs: one Director speaks for all of them, one at a time, through Azure text-to-speech (TTS), and stops when someone talks over it. | `server/src/npc/` |
+| Kaki Host | Runs the agenda clock, maintains the structured meeting record, extracts open questions and follow-ups, dispatches cards to seats and triggers closing minutes. | `server/src/host/` |
+| Kaki Wingman | Private per-seat assistant. Answers questions from the live meeting first and workspace records second, flags direct questions aimed at that seat, and surfaces relevant or conflicting records. Guests get meeting-only answers. | `server/src/wingman/` |
+| Kaki Action | Drafts Gitea issues, Mattermost posts, emails, Wiki.js pages or CalDAV events when a person claims a task or clicks Do it for me, verifies grounding against the transcript, and executes only after human approval. | `server/src/action/` |
+| Room & NPC runner | Joins every LiveKit room as a listener for server-side speech-to-text (STT). In `/practice`, one Director also plays the AI colleagues with multi-voice text-to-speech (TTS) and stops immediately when interrupted. | `server/src/npc/` |
 
 ### The path of one follow-up
 
-When someone says "I'll email the supplier", the notetaker turns the line into a follow-up, the owner sends it to that person's seat, and the email goes to the team's mail server only after a person approves the draft. In the hosted stack that mail server is Mailpit; each workspace sets its own SMTP host when it connects email.
+When someone says "I'll email the supplier", the notetaker turns the spoken commitment into a suggested follow-up linked to that transcript line, the meeting owner dispatches it to that person's seat, and the email is sent only after the assignee reviews and approves the draft. In the local Docker stack the mail server is Mailpit; each workspace configures its own SMTP server when connecting email.
 
 <img src="docs/images/diagrams/follow-up-path.svg" alt="The path of one follow-up, from a spoken line to an email in Mailpit" width="100%">
 
-*From a spoken line to an email in the team's mail server, with a person in charge at every step that changes something.*
+*From a spoken line to an email in the team's mail server, with a person approving every external write.*
 
 | Step | Code |
 | --- | --- |
@@ -154,108 +95,47 @@ When someone says "I'll email the supplier", the notetaker turns the line into a
 | Owner dispatches it to a seat | `server/src/host/autoDispatch.ts` |
 | Card is published to that seat only | `server/src/meeting/tasks.ts`, `web/src/meeting/room/ActiveRoleCards.tsx` |
 | Draft is checked against its source and run | `server/src/action/runner.ts`, `server/src/action/draftGrounding.ts` |
-| Email reaches the team's mail server (Mailpit in the hosted stack) | `server/src/action/email.ts` |
+| Email reaches the workspace SMTP server (Mailpit locally) | `server/src/action/email.ts` |
 
-## Front-end features
+## How a meeting works
 
-The web app is one React and Vite application. Shared colour and type tokens and a shared component set (`Button`, `Card`, `StatusPill`, `Avatar`, `RejectionBanner`) keep the pages consistent. In the meeting room the stage takes most of the space and private cards sit in a dock beside it; on a phone the stage stacks above the dock and the controls stay at the bottom.
+### Web routes
 
-| Route | Who | What |
+The front end is a single React 19, React Router 7 and Vite application styled with shared CSS tokens (`web/src/ui/`). On desktop the video stage sits beside the private dock; on phones the stage stacks above the dock with touch-sized controls pinned at the bottom.
+
+| Route | Access | Purpose |
 | --- | --- | --- |
-| `/` | Anyone | Landing page: sign in, start a team meeting, try a practice meeting or enter a meeting code. A signed-in person goes straight to `/new`. |
-| `/signin` | Anyone | Google sign-in, returning to the page named in `next` or to `/new`. |
-| `/new` | Signed in | Create a meeting now or for later, with a typed agenda, a Tell Kaki draft or a calendar import. |
-| `/workspaces/:id` | Members | The workspace's meetings and tools; an admin connects, tests and disconnects tools. |
-| `/workspaces/:id/meetings/:meetingId` | Members | Minutes and to-dos of an ended meeting, with Copy, Download and a tick per to-do. |
-| `/m/:id` | Anyone with the link | Guest join page. |
-| `/m/:id/room` | Joined people | The team meeting room. |
-| `/practice` | Anyone | This visitor's own practice meeting. |
+| `/` | Public | Landing page: start a team meeting, open the simulated practice demo or enter a six-character meeting code. Signed-in users go straight to `/new`. |
+| `/signin` | Public | Google sign-in, redirecting to `next` or `/new`. |
+| `/new` | Signed in | Plan a meeting for now or later using a typed agenda, a Tell Kaki draft or a calendar import. |
+| `/workspaces/:id` | Members | Workspace meetings, members and connected tools (connect, save, test, disconnect). |
+| `/workspaces/:id/meetings/:meetingId` | Members | Saved minutes and to-dos of an ended meeting, with Copy, Download and to-do checkboxes. |
+| `/join-workspace/:token` | Signed in | Accept a workspace invite link. |
+| `/m/:id` | Link holders | Guest and member join lobby. |
+| `/m/:id/room` | Admitted seats | Live team meeting room. |
+| `/practice` | Public | Simulated demo meeting with AI colleagues from Nanyang Kopi (bound to the browser by cookie). |
+| `/privacy`, `/terms` | Public | Privacy policy and terms of use. |
 
-Any other path redirects to `/`. The account menu signs out, or deletes the account once the person types DELETE to confirm.
+Unknown paths render a 404 page (`web/src/product/NotFoundPage.tsx`) with a link back to `/`.
 
-Code: `web/src/App.tsx`, `web/src/product/`, `web/src/ui/tokens.css`, `web/src/ui/`
+### Per-seat privacy and live assistance
 
-### Plan the meeting (front end)
-
-On `/new` a person chooses a workspace, types the title and agenda, or asks Tell Kaki for a draft or imports the agenda from the calendar, then presses Start now or Schedule for later. Field errors appear next to the input. The workspace page lists its meetings and each connected tool, with connect, save, test and disconnect controls for an admin.
-
-Code: `web/src/product/NewMeetingPage.tsx`, `web/src/product/api.ts`, `web/src/product/WorkspacePage.tsx`, `web/src/product/ToolSection.tsx`
-
-### Invite and join (front end)
-
-The meeting bar shares the invite link and a QR code and lists who has joined. A guest opens the link, enters a name and joins; a scheduled meeting can be joined early. A reload or a dropped connection restores the same name and seat while the grace window is open. The practice join form takes a name and a seat and checks the microphone and camera.
-
-Code: `web/src/meeting/room/RealMeetingBar.tsx`, `web/src/product/JoinPage.tsx`, `web/src/meeting/room/rejoinSession.ts`, `web/src/meeting/room/JoinForm.tsx`
-
-### During the meeting (front end)
-
-The stage shows each person's video tile, who is speaking, live captions and reaction badges; in a practice meeting the AI colleagues appear as animated orbs. The dock holds the role card, agenda clock, transcript, task board, the private Wingman panel and any private task card. The meeting bar has microphone and camera controls, Off the record, Invite, People and Leave, plus End for everyone for the owner or an admin, and a banner shows while the room is off the record. Audio controls show a live level, and a phone can tap to start playback when the browser blocks it.
-
-Nobody types into the room. The only text box is the private Ask Kaki box, whose answer goes to that person alone. One hook holds the WebSocket connection, the event window, the task list and the send function.
-
-Code: `web/src/meeting/room/MeetingGrid.tsx`, `web/src/meeting/room/CaptionedTile.tsx`, `web/src/meeting/room/Orb.tsx`, `web/src/meeting/room/stageModel.ts`, `web/src/meeting/room/Dock.tsx`, `web/src/meeting/room/RoleCard.tsx`, `web/src/meeting/room/WingmanPanel.tsx`, `web/src/meeting/room/MeetingPanel.tsx`, `web/src/meeting/room/RealRoomOverlays.tsx`, `web/src/meeting/room/MediaPreview.tsx`, `web/src/meeting/room/AudioUnlock.tsx`, `web/src/meeting/room/practice.css`, `web/src/kaki/useKaki.ts`
-
-### After the meeting (front end)
-
-Each follow-up arrives as a card for one person, who can accept or decline it, edit the draft and press Approve, or retry a failed write. In a team meeting the card also offers Do it for me (tool). The minutes arrive the same way, as an editable card for one person, and the wiki link appears only after they approve. When a team meeting ends, a meeting-ended screen links to the minutes in the workspace history (a guest is told who keeps the notes), and says so with a retry if the minutes are slow.
-
-Code: `web/src/meeting/room/ActiveRoleCards.tsx`, `web/src/meeting/room/TaskControls.tsx`, `web/src/meeting/room/RealRoomOverlays.tsx`, `web/src/product/MeetingHistoryPage.tsx`, `web/src/product/EndedMeetingCard.tsx`
-
-### Practise alone
-
-`/practice` opens a meeting where AI colleagues fill the other seats. A briefing covers the stage until the visitor presses Start, and the AI colleagues stay silent until then. The visitor takes part by speaking, and an AI colleague stops when interrupted. When the visitor goes quiet, the host steps down gently so the meeting never stalls.
-
-<img src="docs/images/diagrams/practice-silence.svg" alt="The practice host's steps when the guest goes quiet: check-in, colleague nudge, one offer, leave it open, move on" width="100%">
-
-*Each silence moves one step down the ladder, and the visitor speaking at any step starts it again.*
-
-Code: `web/src/meeting/room/Meeting.tsx`, `web/src/meeting/room/StartPrompt.tsx`, `server/src/npc/conversation.ts`. More in the [Practice meeting guide](docs/practice-meeting.md).
-
-## Back-end features
-
-### Platform
-
-One route table declares every HTTP path and its access level (public, user, session, host, host-or-practice, service, loopback or dev), and an unlisted path returns 404. One WebSocket hub carries the typed protocol: each event names its audience, and the server delivers it only to the connections that audience covers.
-
-The meeting registry unloads a meeting after 30 idle minutes by default and caps open meetings at `KAKI_MAX_OPEN_MEETINGS` (default 10), returning a plain busy message at the cap. A meeting moves through scheduled, open and ended; an empty room keeps its seats for a grace period, and a restored meeting keeps its state.
-
-Scenario packs supply roles, attendees, AI profiles, agenda, seed data and a replay transcript, and `SCENARIO` names the folder to load. Idempotent seed scripts load the Kopitiam company records into every service.
-
-Code: `server/src/app.ts`, `server/src/http/routes/`, `server/src/core/hub.ts`, `server/src/core/audience.ts`, `shared/src/events.ts`, `shared/src/commands.ts`, `server/src/meeting/registry.ts`, `server/src/meeting/instance.ts`, `server/src/meeting/realMeeting.ts`, `server/src/meeting/session.ts`, `server/src/meeting/rejoin.ts`, `server/src/persist/`, `server/src/core/loadScenario.ts`, `scenarios/README.md`, `docker/seed/`
-
-### Plan the meeting (back end)
-
-A meeting is created from a workspace, a title and an agenda. The title and every agenda item are checked before the row is written, and a future start time marks the meeting scheduled. The setup parser checks role ids, unique labels, agenda owners, seat kinds, nudge pace and required fields.
-
-Code: `server/src/http/routes/meetings.ts`, `server/src/http/routes/agenda.ts`, `server/src/meeting/agenda.ts`, `shared/src/setupParse.ts`, `shared/src/setupScenario.ts`
-
-### Invite and join (back end)
-
-A team meeting is joined by its meeting id, which is the link, and a name. A signed-in person joins under their Google name without becoming a workspace member. Meeting-code admission and LiveKit tokens both take a seat through the same meeting record. Meeting codes are six characters from an alphabet without look-alike characters, with five attempts per address per minute.
-
-Code: `server/src/http/routes/meetings.ts`, `server/src/http/routes/meeting.ts`, `server/src/auth/module.ts`, `server/src/services/livekit.ts`, `server/src/meeting/session.ts`, `server/src/meeting/meetingCode.ts`
-
-### During the meeting (back end)
-
-The agenda clock tracks the current item, elapsed time, overrun, pause and resume, with a replay speed for scripted runs. The notetaker turns new transcript lines into the meeting record, with separate passes for questions and tasks and a verifier that judges meaning rather than word overlap. Suggested tasks go to the shared task list, and the person hosting dispatches each one to its owner's seat.
-
-The server decides, per seat, which messages each connection receives.
+One route table (`server/src/app.ts`) declares every HTTP endpoint and its required access level (`public`, `user`, `session`, `host`, `host-or-practice`, `service`, `loopback` or `dev`). One WebSocket hub (`server/src/core/hub.ts`) routes live events strictly by audience so private cards never reach another participant's browser.
 
 <img src="docs/images/diagrams/private-cards.svg" alt="Which seats receive shared notes, the shared task list, private task cards and Wingman cards" width="100%">
 
-*Shared notes and the task list go to everyone; a private task card or Wingman card goes to one seat only.*
+*Shared notes and the task list go to everyone; a private task card or Wingman card goes only to its target seat.*
 
-While the room is off the record, its words are not transcribed, analysed or stored, and the minutes show the span with no content. Anyone in the meeting can turn it on or off. A person who leaves keeps their seat for a grace window, and the owner or an admin can end the meeting for everyone.
+During the call:
 
-The Wingman answers from the transcript, record and to-dos first, then the workspace, and otherwise stays silent. Company search merges pgvector similarity search with Postgres full-text search using reciprocal rank fusion (RRF); a vector record must clear a minimum cosine similarity and a keyword record must actually match the question, so unrelated records are never shown. If nothing qualifies, the Wingman answers from the meeting only or says it found nothing in the records. It then writes a role-aware answer with a source and date for each fact.
+- The agenda clock tracks item time, overruns, pause and resume (`server/src/host/clock.ts`). Separate extraction passes capture notes, open questions and follow-ups, and a semantic verifier (`server/src/host/notetakerVerifier.ts`) checks each item against the transcript.
+- Wingman combines `pgvector` cosine similarity (`qwen3-embedding`, 1024 dimensions) with PostgreSQL full-text search via reciprocal rank fusion (`k = 60` in `server/src/wingman/knowledge/search.ts`), enforcing similarity and keyword thresholds so unrelated records are dropped.
+- Anyone in the room can toggle Off the record. While active, speech is ignored by transcription, agents and storage, and the minutes note only that an off-the-record span occurred.
+- Reloading or dropping offline preserves a participant's seat within the rejoin grace window (`server/src/meeting/rejoin.ts`). Six-character meeting codes omit look-alike characters and enforce per-IP rate limits (`server/src/meeting/meetingCode.ts`).
 
-The runner recognises each person's speech with Azure STT. In a practice meeting the Director plays every AI colleague from the scenario profiles and speaks through Azure TTS. Voice activity detection (VAD) on the visitor's microphone lets the visitor interrupt.
+### Task lifecycle and minutes
 
-Code: `server/src/host/clock.ts`, `server/src/host/notetaker.ts`, `server/src/host/notetakerQuestions.ts`, `server/src/host/notetakerTasks.ts`, `server/src/host/notetakerVerifier.ts`, `server/src/host/notetakerPrompt.ts`, `server/src/host/autoDispatch.ts`, `server/src/meeting/tasks.ts`, `shared/src/meetingState.ts`, `server/src/meeting/rejoin.ts`, `server/src/wingman/module.ts`, `server/src/wingman/prompts.ts`, `server/src/wingman/knowledge/search.ts`, `server/src/wingman/knowledge/gateway.ts`, `server/src/npc/director.ts`, `server/src/npc/conversation.ts`, `server/src/npc/runner.ts`, `server/src/npc/vad.ts`, `server/src/npc/speechGate.ts`
-
-### After the meeting (back end)
-
-The task store is the only code that changes a task's state, and only the assignee can approve. Every move follows this lifecycle:
+`server/src/meeting/tasks.ts` owns all task state transitions, and only the assigned seat can approve a draft:
 
 ```mermaid
 stateDiagram-v2
@@ -276,308 +156,186 @@ stateDiagram-v2
   COMPLETED --> SYNCED: recorded in the meeting
 ```
 
-*Task states from `shared/src/task.ts`. Any live state can also become SUPERSEDED when a later card replaces it.*
+*Task states from `shared/src/task.ts`. Any active state can also transition to `SUPERSEDED` when replaced by an updated card.*
 
-Kaki Action drafts the artifact for an accepted task and checks the draft against its source before it runs. Five connectors write Gitea issues, Mattermost posts, Mailpit email, Wiki.js pages (through its GraphQL API) and Radicale calendar events. Each post or email ends with "Posted by Kaki for <name>, approved in <meeting title>".
+Each outgoing Mattermost post or email carries an attribution footer (`Posted by Kaki for <name>, approved in <meeting title>`). When a meeting ends, Kaki compiles Markdown minutes from the structured record, tasks and transcript, assigns the review card to a participant before publishing to Wiki.js, and archives the minutes and to-dos in the workspace history.
 
-At the end of the meeting Kaki builds Markdown minutes from the record, tasks and transcript, including any off-the-record span, and assigns the card to a person in the room. Wiki.js is written only after that person approves, and the wiki page is the one record of the meeting. Kaki also keeps its own copy of the minutes and to-dos with the meeting row for the workspace history.
+### Simulated practice demo (`/practice`)
 
-The knowledge indexer reads Wiki.js, Gitea, Mattermost, Mailpit and Postgres, splits the records into chunks and stores 1024-dimension `qwen3-embedding` embeddings.
+`/practice` runs a standalone simulated meeting set in the fictional Nanyang Kopi & Toast workspace. AI colleagues wait silently while the visitor reads a short role briefing, then take turns speaking once the visitor clicks Start. Voice activity detection (`server/src/npc/vad.ts`) lets the visitor interrupt an AI speaker mid-sentence. When the visitor stays quiet, the facilitator steps down a gentle prompt ladder so the call keeps moving.
 
-Code: `server/src/meeting/tasks.ts`, `server/src/action/runner.ts`, `server/src/action/draft.ts`, `server/src/action/draftGrounding.ts`, `server/src/action/footer.ts`, `server/src/action/gitea.ts`, `server/src/action/mattermost.ts`, `server/src/action/email.ts`, `server/src/action/wiki.ts`, `server/src/action/calendar.ts`, `server/src/http/routes/workspaces.ts`, `server/src/wingman/knowledge/indexer.ts`, `server/src/wingman/knowledge/cli.ts`
+<img src="docs/images/diagrams/practice-silence.svg" alt="The practice host's steps when the guest goes quiet: check-in, colleague nudge, one offer, leave it open, move on" width="100%">
 
-## Sign-in and sessions
+*Each silence moves one step down the ladder; speaking at any point resets it.*
 
-- Sign-in uses Google OAuth, and Kaki keeps its own accounts, workspaces and sessions in Postgres. A first sign-in creates the account and a personal workspace, and a session cookie keeps the person signed in for 12 hours.
-- A guest joins one meeting through its link with a name and no account, and the guest session is bound to that meeting.
-- Each workspace stores its tool logins encrypted with AES-256-GCM under `KAKI_SECRET_KEY`. The API returns only the non-secret settings, and an admin checks a connection with the Test button.
-- The Nanyang Kopi workspace is built in, read-only and never stored as a row; it uses the hosted services.
-- Deleting an account (`DELETE /api/account`, confirmed by typing DELETE) ends the person's meetings, then removes meetings, saved state, tool logins, knowledge chunks, memberships, workspaces, sessions and the user in one database transaction, closes their open sockets and clears the cookie. If anything fails, nothing is removed and the person can retry.
+See the [Practice meeting guide](docs/practice-meeting.md) for architecture and tuning details, and [`CONTEXT.md`](CONTEXT.md) for the domain glossary.
 
-Code: `server/src/auth/module.ts`, `server/src/auth/google.ts`, `server/src/auth/store.ts`, `server/src/http/access.ts`, `server/src/workspace/secrets.ts`, `server/src/workspace/tools.ts`, `server/src/workspace/sample.ts`, `server/src/http/routes/account.ts`, `server/src/account/deleteAccountData.ts`
+## Sign-in, security and privacy
+
+- Sign-in uses Google OAuth (`server/src/auth/google.ts`) backed by PostgreSQL sessions with a 12-hour cookie lifetime. First sign-in creates a user record and a personal workspace. Guests join a single meeting through its link or code with no account, receiving a session scoped to that meeting.
+- Workspace tool logins are encrypted at rest with AES-256-GCM under `KAKI_SECRET_KEY` (`server/src/workspace/secrets.ts`). API responses return only non-secret settings, and a workspace admin can test each connection from the settings page.
+- Deleting an account (`DELETE /api/account`, confirmed by typing `DELETE`) ends the user's open meetings, removes their meetings, saved states, tool logins, knowledge chunks, memberships, workspaces, sessions and user row inside one PostgreSQL transaction (`server/src/account/deleteAccountData.ts`), closes active sockets and clears the session cookie.
+- `.env` and `docker/.env` are git-ignored. `.env.example` lists variable names with empty secret values, and browsers never receive LLM, speech or service tokens.
 
 ## Setup automation
 
-One command sets up the back end, the database and the other services. It needs Node 22 or later and Docker Desktop.
+Local setup requires Node 22+ and Docker Desktop.
 
 ```bash
-# Owner whose keys are kept in Infisical (once, if not already logged in):
-infisical login --domain https://app.infisical.com
-npm start
-
-# Everyone else:
-cp .env.example .env    # then fill the five required keys
+cp .env.example .env    # set at least one LLM key, plus the Azure Speech keys for live voice
 npm start
 ```
 
-`npm start` runs through `scripts/with-secrets.sh`: it uses a root `.env` when there is one, otherwise it loads the keys from Infisical when the CLI is installed and logged in, and otherwise it stops with the exact fix.
+`npm start` runs through `scripts/with-secrets.sh` and `scripts/live-up.sh`:
 
-The required keys are the two LLM provider secrets (`SOCLAAS_LLM_API_KEY`, `FEIFEI_DEEPSEEK_API_KEY`) and Azure Speech (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`). `KAKI_LLM_MAIN` and `KAKI_LLM_BACKUP` choose which provider fills each slot. Each provider has a fast model (`SOCLAAS_LLM_MODEL`, default `qwen3.6:35b`; `DEEPSEEK_LLM_MODEL`, default `deepseek-flash`) for the AI attendees, host cues, action fit check and wingman, and a smart model (`SOCLAAS_LLM_SMART_MODEL`, default `x-test-2`; `DEEPSEEK_LLM_SMART_MODEL`, default `deepseek-flash`) for the notetaker and task-card drafting. The base URLs, models and reasoning switches have defaults in code and can be overridden in `.env`; `KAKI_LLM_SMART_TIMEOUT_MS` sets the smart client's whole-request timeout.
+1. Loads `.env` if present (or falls back to Infisical CLI if logged in, otherwise prints the missing keys and exits).
+2. Installs npm dependencies if `node_modules` is missing.
+3. Starts the slim Docker stack (`docker/docker-compose.yml`: PostgreSQL with `pgvector`, plus LiveKit with its API ports bound to this machine only).
+4. Starts the Kaki server (`http://localhost:3001`), the Vite web app (`http://localhost:5173`) and the room runner, then runs a preflight check.
 
-`npm start` installs dependencies if they are missing, starts the seven Docker containers, seeds the Nanyang Kopi & Toast (`kopitiam`) scenario into Postgres, Wiki.js, Gitea, Mattermost, Mailpit and Radicale, indexes the knowledge chunks into pgvector, and starts the Kaki server (port 3001), the web app (port 5173) and the AI runner. It finishes with a preflight check. If Docker is not running, or a required key is missing from both `.env` and the environment, it stops and prints the exact fix. The seed generates the Gitea and Mattermost tokens in `docker/.env`, and `npm start` passes them and `POSTGRES_URL` to Kaki.
+The slim stack does not start, seed or index the Nanyang Kopi demo services. Meetings and `/practice` work right away, and Wingman answers from the live meeting while workspace search runs on Postgres full-text search until records are indexed (bring your own OpenAI-compatible key, or run the demo stack below). The one-key setup fills only `OPENAI_API_KEY`: it serves chat on any OpenAI-compatible endpoint and, on the official `api.openai.com`, embeddings too — a custom `OPENAI_BASE_URL` opts into embeddings explicitly with `KAKI_EMBED_PROVIDER` (see [`.env.example`](.env.example)).
 
-Open `http://localhost:5173` in Chrome; the practice meeting is at `/practice`. To use the signed-in pages locally, also set `KAKI_AUTH=1`, the Google keys and the other sign-in keys listed in the [Practice meeting guide](docs/practice-meeting.md#sign-in-mode).
+Sign-in defaults to the local owner (`KAKI_AUTH=local`): a single loopback account with zero OAuth setup. Set `KAKI_AUTH=1` for multi-user email/password sign-in (with optional Google OAuth via `KAKI_GOOGLE_CLIENT_ID` / `KAKI_GOOGLE_CLIENT_SECRET` and `KAKI_SECRET_KEY` / `KAKI_SERVICE_TOKEN`), or `KAKI_AUTH=0` to turn sign-in off locally.
 
-The cloud VM is managed from the same repository, and its wake page and idle check are shown under [Try it](#try-it). Its journald logs are capped at 30 days, and nightly Postgres dumps are kept for 7 days in `/var/backups/kaki`; see [deploy/systemd/README.md](deploy/systemd/README.md) and the [backup restore command](deploy/backup/README.md#restore).
+The Nanyang Kopi sample workspace is explicit:
 
 ```bash
-npm start                 # Local stack: checks, Docker, seed, index, server, web app, AI runner, preflight
-npm stop                  # Stop the server, web app and AI runner (add -- --stack to stop Docker too)
-npm run stack:up          # Start the seven Docker containers
-npm run stack:down        # Stop the Docker containers
-npm run seed              # Seed every service with the Kopitiam scenario (safe to repeat)
-npm run seed:verify       # Health and content checks against the Docker stack
-npm run index:knowledge   # Embed and index the seeded company records into pgvector
-npm run knowledge:check   # Check live pgvector search and role-filtered facts
-npm run npc               # Run the AI runner against a local stack
-npm run cloud:up          # Start the Azure VM and wait until the site and tools are ready
-npm run cloud:down        # Deallocate the Azure VM (no compute charge while off)
-npm run cloud:status      # Show the VM state and the live HTTPS health check
-npm run typecheck         # Type-check every package
-npm test                  # Run the full Vitest suite
+npm run demo:start       # KAKI_DEMO_STACK=1 npm start: full stack (7 containers), seed and index
+npm run demo:stop        # stop the full stack run
+npm run demo:stack:up    # just the Docker containers (base + demo overlay)
+npm run demo:stack:down  # stop them again
 ```
 
-Code: `scripts/live-up.sh`, `scripts/cloud.sh`, `docker/docker-compose.yml`, `docker/seed/`, `wake/`, `deploy/backup/`, `deploy/idle/`, `deploy/journald/`, `deploy/systemd/`, `server/src/core/idle.ts`. The project vocabulary is in the [Domain glossary](CONTEXT.md).
+Open `http://localhost:5173` in Chrome (`/practice` works immediately). Demo and tuning settings are documented in [`.env.example`](.env.example).
 
-## Integration with third-party services
+```bash
+npm start                 # Slim local stack: Postgres + LiveKit Docker, server, web app, runner, preflight
+npm stop                  # Stop server, web app and runner (pass -- --stack to stop Docker too)
+npm run demo:start        # Full stack with the Nanyang Kopi demo services, seeded and indexed
+npm run dev               # Start server and Vite web app for development
+npm run npc               # Run the LiveKit room listener and practice NPC runner
+npm run stack:up          # Start the slim Docker Compose stack (Postgres + LiveKit)
+npm run stack:down        # Stop the slim Docker Compose stack
+npm run seed              # Idempotently seed the Kopitiam sample data (needs the demo stack)
+npm run seed:verify       # Verify health and seeded records across the demo Docker stack
+npm run index:knowledge   # Embed and index sample company records into pgvector
+npm run knowledge:check   # Verify hybrid pgvector + full-text retrieval and role filtering
+npm run meeting:reset     # Clear saved meeting state in PostgreSQL
+npm run build             # Build shared, server and web workspaces
+npm run typecheck         # Type-check all workspaces and scripts
+npm test                  # Run the Vitest unit and integration suite
+```
 
-All backing services run from [`docker/docker-compose.yml`](docker/docker-compose.yml); see [docker/README.md](docker/README.md).
+## Self-hosting
 
-| Integration | Purpose | Local endpoint | Login | Module |
+Templates for running Kaki on a Linux server (for example at `kaki.example.com` in `/opt/kaki`) live under [`deploy/`](deploy/self-host/README.md):
+
+- [`deploy/self-host/`](deploy/self-host/README.md) provides a `Caddyfile` that terminates HTTPS for `{$KAKI_DOMAIN}`, proxies `/api/*`, `/ws*` and `/health` to the Kaki server on `127.0.0.1:3001`, proxies `/rtc*` to LiveKit on `127.0.0.1:7880`, and serves the built web app from `web/dist`. `docker-compose.override.yml` sets public hostnames (`${KAKI_DOMAIN:-kaki.example.com}`) and LiveKit's node IP (`${KAKI_PUBLIC_IP}`) when hosting the bundled Docker services; it must be layered over both the base and demo Compose files (`docker compose -f docker/docker-compose.yml -f docker/docker-compose.demo.yml -f deploy/self-host/docker-compose.override.yml up -d`) because the sample-tool service definitions live in the demo overlay, and it refuses to start LiveKit without real `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` values.
+- [`deploy/systemd/`](deploy/systemd/README.md) holds `kaki-server.service` and `kaki-npc.service`, which run the API server and room runner with `NODE_ENV=production` so development-only flags such as fake speech are refused (`fakeSpeech` is reported on `/health`).
+- [`deploy/journald/`](deploy/journald/kaki-retention.conf) caps systemd journal retention at 30 days with daily rotation so logs containing meeting text age out on schedule.
+- [`deploy/backup/`](deploy/backup/README.md) runs `pg_dump` inside the PostgreSQL container at 02:30 UTC via `kaki-backup.timer`, verifies the compressed SQL dump, stores it `0600` in `/var/backups/kaki` and removes dumps older than 7 days. Restore steps are in [`deploy/backup/README.md`](deploy/backup/README.md#restore).
+
+## Integrations
+
+All local backing services are defined in [`docker/docker-compose.yml`](docker/docker-compose.yml) (the slim default) with the fictional Nanyang Kopi services in [`docker/docker-compose.demo.yml`](docker/docker-compose.demo.yml) — see [`docker/README.md`](docker/README.md). On a demo stack, the seeded fictional Nanyang Kopi accounts use `demo` / `demo` (plus colleague accounts `wei-ling` in Gitea or `weiling` in Mattermost, `arjun`, `mei` and `daniel` with password `demo`, configured in `docker/seed/env.ts`).
+
+| Service | Role in Kaki | Local endpoint | Default local login | Connector |
 | --- | --- | --- | --- | --- |
-| Gitea | Creates issues from approved drafts | `http://127.0.0.1:8082` | `demo` / `demo` (or a colleague, see [Try it](#links-and-logins)) | `server/src/action/gitea.ts` |
-| Mattermost | Posts updates to team channels | `http://127.0.0.1:8083` | `demo` / `demo` (or a colleague) | `server/src/action/mattermost.ts` |
-| Wiki.js | Publishes wiki pages and approved minutes | `http://127.0.0.1:8081` | `demo` / `demo` | `server/src/action/wiki.ts` |
-| Mailpit | Receives drafted email over SMTP and shows a web inbox | `http://127.0.0.1:8084` | None | `server/src/action/email.ts` |
-| Radicale | Books calendar events over CalDAV, the calendar protocol on HTTP | `http://127.0.0.1:5232` | `demo` / `demo` | `server/src/action/calendar.ts` |
-| PostgreSQL + pgvector | Company records and 1024-dimension `qwen3-embedding` embeddings | `127.0.0.1:5433` | `kaki` / `kaki_dev_password` | `server/src/wingman/knowledge/` |
-| LiveKit + Azure Speech | WebRTC audio room, VAD, STT and multi-voice TTS | `ws://127.0.0.1:7880` | `devkey` / `secret` | `server/src/npc/` |
-
-When a person joins, Kaki updates the `demo` profile's display name in Gitea and Mattermost to match, or posts from the person's own account when one exists. Work completed by an AI colleague is posted from that colleague's account.
-
-## Usability and invalid-input handling
-
-Kaki is built for a hurried user who skips fields or types the wrong thing. The room needs no typing at all, and the join form asks only for a name or a meeting code.
-
-- Submit buttons stay disabled until the required fields are valid, and the server's refusal appears next to the input.
-- A wrong meeting code gets a plain message, with five attempts per address per minute.
-- Unknown paths redirect to the landing page, and an ended meeting shows the meeting-ended screen instead of a broken room.
-- Deleting an account needs the word DELETE typed to confirm.
-- A reload or dropped connection restores the same seat, and a full server returns a plain busy message.
-- The layout adapts to phone screens, and the click-through tests include a phone-size run.
-
-Input is checked on both sides. The server checks the meeting title, agenda and tools before a write, the setup parser checks a plan before it is used, and commands from a socket are validated against the scenario before the hub accepts them. The action connectors reject a draft that adds details its source does not support.
-
-Code: `web/src/meeting/room/JoinForm.tsx`, `web/src/product/NewMeetingPage.tsx`, `server/src/meeting/meetingCode.ts`, `server/src/action/draftGrounding.ts`
-
-## Code structure and library components
-
-The repository is a TypeScript workspace with three packages. `shared/` holds the protocol and the rules both sides must agree on: events, commands, task states, scenario parsing and setup parsing. The server is split by responsibility (`core`, `http`, `meeting`, `host`, `wingman`, `action`, `npc`, `auth`, `workspace`, `persist`, `services`), and the web app by page and feature (`product`, `landing`, `auth`, `meeting`, `kaki`, `ui`, `net`). Every exported function, component and type carries a short comment.
-
-Common work lives in shared components instead of repeated code: the `shared/` protocol package, the `web/src/ui/` buttons, cards, labels and artifact links, the `web/src/net/` fetch helper, the LLM and LiveKit clients in `server/src/services/`, and the task store. The full tree is under [Repository structure](#repository-structure).
-
-## Built with React
-
-| React idea | Where Kaki uses it | Why |
-| --- | --- | --- |
-| Components and typed props | `MeetingGrid`, `CaptionedTile`, `RoleCard`, `Dock` in `web/src/meeting/room/` | The same card renders for an owner, a participant or a practice visitor. |
-| Side effects with `useEffect` | `web/src/kaki/useKaki.ts`, `web/src/meeting/room/Meeting.tsx` | The WebSocket, the LiveKit connection and the rejoin flow start and stop with the page. |
-| Refs with `useRef` | `web/src/kaki/useKaki.ts`, `web/src/kaki/ScenarioContext.tsx` | Socket handles, meeting identity and load order survive renders without causing another render. |
-| Custom hooks | `useKaki` (`web/src/kaki/useKaki.ts`), `useScenario` and `useRefreshScenario` (`web/src/kaki/ScenarioContext.tsx`), `useMe` (`web/src/auth/useMe.ts`) | Each hook packages one piece of shared behaviour: live events, the active scenario and the sign-in check. |
-| Context with `createContext` | `web/src/kaki/ScenarioContext.tsx` | Every page reads the same scenario without passing it through each component. |
-| Routing with React Router 7 | `web/src/App.tsx`; `useNavigate` in `LandingPage`, `JoinPage` and `AppBar`; `useSearchParams` in `JoinPage` and `SignInPage` | The routes cover every page, and the invite code travels in the URL. |
-| Controlled forms and validation | `web/src/meeting/room/JoinForm.tsx`, `web/src/product/NewMeetingPage.tsx` | Submit stays disabled until required fields are valid, and the server's refusal appears next to the form. |
-| Error boundary | `web/src/meeting/room/ErrorBoundary.tsx`, used in `Dock` | A broken card shows an error instead of taking down the meeting page. |
-| LiveKit React components | `LiveKitRoom`, `useTracks`, `ParticipantTile`, `RoomAudioRenderer`, `useRoomContext` from `@livekit/components-react` | The room, tiles and audio renderer come from the LiveKit React package. |
-| Plain CSS | `web/src/ui/tokens.css`, `web/src/ui/ui.css`, `web/src/meeting/room/practice.css`, `web/src/product/product.css` | Shared tokens keep the pages uniform, and media queries restack the meeting room on a phone. |
-| Vite dev server with proxy | `web/vite.config.ts` | `/api`, `/health`, `/ws` and `/dev` reach the Kaki server during development, and only this machine may call `/dev`. |
-
-Kaki uses React 19, React Router 7 and Vite 8.
-
-## Technology choices
-
-| Choice | What Kaki uses | Why |
-| --- | --- | --- |
-| Front end | React 19, React Router 7, Vite and plain CSS | One single-page app serves the landing page, the product pages and the meeting room, with no CSS framework to learn or override. |
-| Phones | A responsive web app instead of React Native | Guests join from a phone by link or QR code with nothing to install, and the same pages and WebRTC client run in a phone browser, so there is one code base to test. |
-| GraphQL | Client of the Wiki.js GraphQL API | Wiki.js exposes pages only through GraphQL, so Kaki logs in, reads, searches and writes minutes with GraphQL queries and mutations (`server/src/action/wiki.ts`, `server/src/workspace/connectors/wiki.ts`, `server/src/wingman/knowledge/indexer.ts`). Kaki's own API is not GraphQL. |
-| Live API | REST routes plus a WebSocket hub | Setup, sign-in, meeting codes and approvals are request and response, so REST keeps each one small. Live pushes to one seat travel on one WebSocket stream whose events name their audience; GraphQL subscriptions would add a query layer over the same path. |
-| Database | PostgreSQL with pgvector instead of MongoDB | Records, meeting state, sessions and embeddings live in one transactional database, so hybrid search sees the same records the meeting uses, and users, workspaces and meetings are related rows that suit SQL. Self-hosted MongoDB would need a separate vector index. |
-| Language | TypeScript end to end | `shared/` holds the events, commands, task states and parsers that both the server and the web app compile against. |
-| Real-time audio | LiveKit | The room, room tokens and WebRTC audio come from one self-hosted server. |
-| Speech | Azure Speech | Server-side recognition of meeting speech, and multi-voice synthesis for the AI colleagues. |
-| Local stack | Docker Compose | Seven services start together and seed from the same scenario data. |
+| PostgreSQL + `pgvector` | Accounts, workspaces, persisted meetings and 1024-d embeddings | `127.0.0.1:5433` | `kaki` / `kaki_dev_password` | `server/src/persist/`, `server/src/wingman/knowledge/` |
+| LiveKit + Azure Speech | WebRTC audio rooms, VAD, server STT and practice TTS | `ws://127.0.0.1:7880` | Random pair generated per `npm start` run (`LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`) | `server/src/services/livekit.ts`, `server/src/npc/` |
+| Gitea | Creates repository issues from approved drafts | `http://127.0.0.1:8082` | `demo` / `demo` | `server/src/action/gitea.ts` |
+| Mattermost | Posts approved updates to team channels | `http://127.0.0.1:8083` | `demo` / `demo` | `server/src/action/mattermost.ts` |
+| Wiki.js | Publishes wiki pages and approved meeting minutes via GraphQL | `http://127.0.0.1:8081` | `demo` / `demo` | `server/src/action/wiki.ts` |
+| Mailpit | Receives approved SMTP emails and provides a local web inbox | `http://127.0.0.1:8084` | None | `server/src/action/email.ts` |
+| Radicale | Stores calendar events over CalDAV | `http://127.0.0.1:5232` | `demo` / `demo` | `server/src/action/calendar.ts` |
 
 ## Testing and evaluation
 
-`npm test` runs the Vitest suite for every package: unit tests, and integration tests that drive the HTTP and WebSocket API. Web tests sit next to their components; server, shared and seed tests are in `server/test/`, `shared/test/` and `docker/seed/`, and the playtest helpers are tested in `scripts/`. `npm run typecheck` checks the whole workspace.
+`npm test` runs the Vitest suite across `shared/`, `server/`, `web/`, `docker/seed/` and `scripts/`, covering unit logic and full HTTP + WebSocket integration flows. `npm run typecheck` checks all TypeScript projects with zero emit.
 
-Playwright drives the real app in installed Google Chrome:
+End-to-end browser tests use Playwright against installed Google Chrome:
 
-- `npm run playtest:live` runs one visitor through the practice meeting with the AI colleagues.
-- `npm run playtest:ai` has a language model play the visitor in one of nine styles, then a second model judges the meeting.
-- Twelve click-through journeys (`scripts/clickthrough/journey-a.ts` to `journey-l.ts`) drive the signed-in product: sign-in, a workspace tool test, a meeting with a guest, off the record, ending and the minutes, a scheduled meeting, the Nanyang Kopi workspace, the practice page, a phone layout, every in-app link and meeting code, and recovery from a dropped network or a denied microphone. Each run writes screenshots and a findings report to `.live-logs/clickthrough/`.
+- `npm run playtest:live` drives a visitor through a live `/practice` session with AI colleagues.
+- `npm run playtest:ai` pairs an LLM visitor persona (nine styles) against `/practice` and scores the transcript with a separate judge model.
+- Twelve click-through journeys (`scripts/clickthrough/journey-a.ts` through `journey-l.ts`) verify Google sign-in, workspace tool tests, multi-seat guest meetings, Off the record, ending and publishing minutes, scheduled meetings, the Nanyang Kopi sample workspace, `/practice`, mobile viewports, invite codes, and recovery from dropped connections or denied microphones.
 
-`npm run eval:notetaker -- --ami` measures the notetaker on real, unscripted meetings from the AMI (Augmented Multi-party Interaction) Meeting Corpus. It replays each transcript, and a model judge pairs what the notetaker found with the corpus's own summary of follow-up actions and open problems. Two of the six meetings (`--holdout`) are kept out of all tuning, to check that changes hold for meetings the notetaker was not adjusted on. Six meetings is a small sample, and each was run twice under the same conditions.
+### AMI Meeting Corpus evaluation
 
-Making the open-question handling general raised open problems caught from 41% to 78% on the working meetings and cut extra questions from 11.5 to 2.6 per meeting. On the hold-out meetings it raised open problems caught from 28% to 50% and cut extra questions from 9.5 to 3.3.
+`npm run eval:notetaker -- --ami` benchmarks the notetaker on unscripted human meetings from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/). Each transcript is replayed into Kaki Host, and an LLM judge pairs extracted items against the corpus's human-written abstractive summaries of follow-up actions and open problems. Two of the six meetings (`--holdout`) were held out from prompt and verifier tuning; each meeting was run twice under identical settings.
 
-| Meetings | Open problems caught | Extra questions per meeting | Follow-ups caught | Extra follow-ups per meeting |
+Generalizing open-question detection raised recall on the four working meetings from 41% to 78% while cutting extra questions from 11.5 to 2.6 per meeting, and raised recall on the two hold-out meetings from 28% to 50% while cutting extra questions from 9.5 to 3.3:
+
+| Split | Open problems caught | Extra questions / meeting | Follow-ups caught | Extra follow-ups / meeting |
 | --- | --- | --- | --- | --- |
-| 4 working meetings, before | 41% | 11.5 | 59% | 0.8 |
-| 4 working meetings, after | 78% | 2.6 | 59% | 1.8 |
-| 2 hold-out meetings, before | 28% | 9.5 | 21% | 0 |
-| 2 hold-out meetings, after | 50% | 3.3 | 14% | 0 |
+| 4 working meetings (before) | 41% | 11.5 | 59% | 0.8 |
+| 4 working meetings (after) | 78% | 2.6 | 59% | 1.8 |
+| 2 hold-out meetings (before) | 28% | 9.5 | 21% | 0 |
+| 2 hold-out meetings (after) | 50% | 3.3 | 14% | 0 |
 
-Follow-up capture held at 59% on the working meetings and dipped from 21% to 14% on the hold-out meetings. Those follow-ups are mostly informal work splits ("you take the interface design"), which the notetaker does not yet turn into cards. "Extra" items are ones the corpus summary does not list, and many extra follow-ups are real work the summary leaves out, such as checking whether a feature is technically possible.
-
-The full test map, including sessions with real people, is in [How we tested Kaki](docs/testing.md).
-
-## Open source and licensing
-
-Kaki is released under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). Anyone may use, study, change and self-host it, and anyone who offers a modified Kaki to others over a network must publish their changes under the same licence.
-
-The main libraries are permissive. React, React DOM, React Router, Vite, `qrcode`, `ws`, `pg`, `tsx`, Vitest and the Microsoft Cognitive Services Speech SDK are MIT, and `nodemailer` is MIT-0. The LiveKit client, React components, server SDK and Node SDK, TypeScript and Playwright are Apache-2.0. These licences were read from `node_modules/<package>/package.json`.
-
-The Docker services run as unmodified images beside the code:
-
-| Service | Licence |
-| --- | --- |
-| PostgreSQL with pgvector | PostgreSQL Licence |
-| Wiki.js | AGPL-3.0 |
-| Gitea | MIT |
-| Mattermost Team Edition | Source is AGPL-3.0; compiled binaries are released under MIT |
-| Radicale | GPL-3.0 |
-| Mailpit | MIT |
-| LiveKit server | Apache-2.0 |
-
-Each service runs as a separate process and talks to Kaki over HTTP or its own protocol, so their copyleft terms do not reach Kaki's own code. A change made inside one of those projects would fall under that project's licence. This is our reading, not legal advice.
-
-Meeting audio and transcripts are personal data. A team deploying Kaki should tell every attendee and get their consent, set a retention limit and decide where transcripts are kept. Any meeting can go off the record, and a user can delete their account and its data (`server/src/account/deleteAccountData.ts`). Live audio travels through LiveKit and speech goes to Azure Speech for recognition; transcript text goes to the LLM gateway set in `.env`. With `KAKI_REPLAY=1` the host reads a scripted transcript instead of live audio. Debug audio capture is off unless `NPC_DEBUG_AUDIO_DIR` is set, and that folder is git-ignored.
-
-Nanyang Kopi & Toast, its people, records, email addresses and credentials are fictional. The `demo` / `demo` logins are shared accounts on the hosted stack and on a local stack, and they reach only that fictional data.
-
-No keys are committed. `.env` is git-ignored, `.env.example` lists the key names with empty values, and the seed writes the generated Gitea and Mattermost tokens to the git-ignored `docker/.env`. The browser never receives an LLM, Azure or service token.
-
-## Borrowed code and credits
-
-We wrote Kaki with AI coding assistants (Claude Code and others) and reviewed and own every design decision and line of code. No code was copied from other projects. Kaki uses the open-source libraries and services listed in [Open source and licensing](#open-source-and-licensing) under their licences.
-
-| External service or data | Used for |
-| --- | --- |
-| OpenAI-compatible LLM gateway | Notetaker, verifier, action drafts, the Director and the company-search answer |
-| `qwen3-embedding` embeddings through the same gateway | 1024-dimension vectors for company records |
-| ElevenLabs | Narrator and character voices in the demo trailer (`trailer/`) |
-| Azure Speech | Speech recognition for meetings and multi-voice speech for the AI colleagues |
-| LiveKit | WebRTC audio room for the meeting and the NPC runner |
-| Wiki.js, Gitea, Mattermost, Mailpit, Radicale | Self-hosted company systems used as search sources and action targets |
-| [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (Carletta et al., 2005), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Notetaker evaluation; the transcripts in `scenarios/ami-eval/meetings/` are converted from the corpus word files, with speakers named by their role |
-
-The reciprocal rank fusion in `server/src/wingman/knowledge/search.ts` implements the published RRF formula with `k = 60`. Kaki was built for IT5007 at the National University of Singapore.
-
-## Competitors
-
-Every competitor source is vendor-authored: a press release, product page or help article.
-
-| Product | Private help in the meeting | Writes to other tools | Approval before a write | Source |
-| --- | --- | --- | --- | --- |
-| Kaki | Per seat, with sources and dates | Gitea, Mattermost, Wiki.js, email, calendar | Every draft and the minutes | This repository |
-| Zoom AI Companion 3.0 | My Notes and agentic retrieval | Drafted tasks and emails | Drafted for review; personal workflows (beta) can run them automatically | [Zoom newsroom](https://news.zoom.com/zoom-launches-ai-companion-3-0/) |
-| Microsoft Copilot in Teams | Private per-person chat with summary and catch-up | Suggested action items inside Microsoft 365 | Suggestions only | [Microsoft Support](https://support.microsoft.com/en-us/office/get-started-with-copilot-in-microsoft-teams-meetings-0bf9dd3c-96f7-44e2-8bb8-790bedf066b1) |
-| Otter.ai | Live Assist coaching tips | Emails, CRM updates, Jira issues | Prepared for review and send; the Jira connector creates issues from detected action items | [Otter press release](https://otter.ai/blog/otter-rethinks-the-meeting-new-ai-preps-you-coaches-you-and-follows-through), [Otter Jira connector](https://help.otter.ai/hc/en-us/articles/40485786582551-Connect-Jira-to-Otter-ai) |
-| Fireflies.ai | Live Assist suggestions, coaching and answers | Through AI Skills and integrations | Not described | [fireflies.ai](https://fireflies.ai/) |
-| Read.ai | Not described | CRM deals, email, calendar events through Ask Read | A draft email is sent on the user's command | [Read Help Center](https://support.read.ai/hc/en-us/articles/48863788829971-Using-Ask-Read-actions) |
-
-Zoom's retrieval works across Zoom and connected apps, and Read.ai can also send scheduled email updates. Copilot's intelligent recap needs Teams Premium or a Copilot licence. Otter's Work Mode also prepares pre-meeting briefs and can query Jira through AI Chat, and Fireflies adds transcription, summaries, speaker talk-time analytics and Voice Agents.
-
-Kaki's advantage is that it treats a meeting as several people with different jobs, where competitors treat it as one recording:
-
-- **Help that belongs to one seat.** Each person's wingman sees their own role and to-dos and answers from the meeting first, then from workspace records with sources and dates. Other seats never see it, and guests get answers from the meeting only, so a visitor cannot pull company records.
-- **Follow-ups that reach the right person.** The host turns a spoken commitment into a card with the line that proves it, the owner hands it to a seat, and only that seat sees it. In the sources reviewed, competitors list action items for the whole meeting.
-- **Nothing is written without its owner's approval.** In Kaki, every issue, post, email, page and calendar event is drafted, checked against its source, and written only after the person responsible approves it. The minutes need approval too.
-- **Practice before the real thing.** A newcomer can rehearse a meeting with AI colleagues at `/practice`, with no account. None of the products reviewed here offers a practice meeting.
-- **Open and self-hostable.** Kaki is AGPL-3.0 and runs next to a team's own Gitea, Mattermost and Wiki.js, so meeting data stays on the team's servers.
-
-Kaki does not yet run inside Zoom, Teams or Meet calls, transcribe many languages, offer a large catalogue of integrations or hold enterprise security certification. It is built for small teams that keep their tools in-house and want private, accountable help in their own meetings.
-
-## Business model
-
-The planned model is open core.
-
-- Publish the meeting protocol, host, wingman and web client under AGPL-3.0, and keep the hosted service, support and enterprise connectors commercial. AGPL requires anyone who offers a modified Kaki over a network to publish its source, so a closed hosted fork would need the commercial licence. Apache-2.0 would ease adoption but allow a closed fork.
-- Customers are small teams that already self-host or pay for Gitea, Mattermost or similar tools and lose follow-ups after meetings.
-- Charge a monthly subscription per host, with a free tier of a few meetings a month. Self-hosting is free; the managed service, support and team features are paid.
-- The main costs are speech recognition and synthesis minutes, LLM calls for the notetaker, verifier, search and conversation, and hosting for the meeting server and NPC runner.
-- Register the Kaki name and logo as trademarks, require a contributor licence agreement so all code can be relicensed commercially, and keep planned paid features such as SSO, audit logs and an admin console out of the open repository.
-
-## Project management
-
-Work is tracked in GitHub issues for `IT5007-2610/it5007-courseproject-group-14`, read and updated with the `gh` CLI. Labels follow five triage roles: `ready-for-agent`, `needs-triage`, `needs-info`, `ready-for-human` and `wontfix`. Commit messages carry the issue number.
-
-The plan ran in phases: the core stack and protocol, then the three agents, then the live meeting. Each phase closed with review rounds on architecture, security and how real people use the product. Findings became issues and fixes, and notes from testers became issues and then automated playtests, as described in [How we tested Kaki](docs/testing.md). The table summarises the main issues in our own words.
-
-| Issue | Summary |
-| --- | --- |
-| [#2](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/2) | Docker Compose stack and seeded company knowledge |
-| [#6](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/6) | [Wingman] Multi-Role Participant Client & Role-Based Private Nudge Engine |
-| [#8](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/8) | [Action] Background Worker Runtime & Gitea Issue Creation Tool |
-| [#10](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/10) | [Integration] Human-in-the-Loop Task Dispatch to Sync-Back Flow |
-| [#14](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/14) | [Core] Live meeting: LiveKit room, speech recognition and Kaki's voice (was: Zoom) |
-| [#16](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/16) | [Core] Sign-in & sessions |
-| [#39](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/39) | [Host] Keep meeting state across a server restart |
-| [#44](https://github.com/IT5007-2610/it5007-courseproject-group-14/issues/44) | [Wingman] Upgrade Knowledge Search to Hybrid RAG (Vector + Full-Text) |
+Follow-up recall held at 59% on the working set and moved from 21% to 14% on the small hold-out set, where most missed items are informal role divisions ("you take the interface design") that the notetaker does not yet turn into cards. Many "extra" follow-ups are concrete checks made in the dialogue that the human summary omitted. Full methodology and user playtest notes are in [`docs/testing.md`](docs/testing.md).
 
 ## Repository structure
 
 ```text
-├── shared/                 # Typed protocol: events, commands, tasks, scenarios and setup
+├── shared/                 # Typed protocol: events, commands, task states, scenario and setup parsers
 │   └── src/
 ├── server/
+│   ├── src/account/        # Transactional account and data deletion
 │   ├── src/action/         # Kaki Action connectors (Gitea, Mattermost, email, Wiki.js, calendar)
-│   ├── src/auth/           # Google sign-in, sessions, guest joins and meeting-code admission
-│   ├── src/core/           # Hub, audience routing, event projection, scenario loading
-│   ├── src/host/           # Kaki Host (agenda clock, notetaker, dispatch, replay)
-│   ├── src/http/           # Access levels, HTTP helpers and one route file per area
-│   ├── src/meeting/        # Meeting registry, team meetings, codes, sessions, rejoin, tasks
-│   ├── src/npc/            # Room listener for every meeting; in practice, the Director, VAD, barge-in, Azure STT/TTS
-│   ├── src/persist/        # Meeting persistence and reset
-│   ├── src/services/       # Shared LiveKit and LLM clients
-│   ├── src/wingman/        # Kaki Wingman (private meeting help, pgvector search, knowledge indexer)
-│   ├── src/workspace/      # Workspaces, per-workspace tools and encrypted tool logins
-│   └── test/               # Integration tests and fixtures
+│   ├── src/auth/           # Google OAuth, sessions, guest joins and meeting-code admission
+│   ├── src/core/           # WebSocket hub, per-seat audience routing, scenario loader, idle tracker
+│   ├── src/host/           # Kaki Host (agenda clock, notetaker, semantic verifier, AMI evals)
+│   ├── src/http/           # Access-controlled route table, limiters and HTTP handlers
+│   ├── src/meeting/        # Multi-meeting registry, codes, sessions, rejoin grace, task store
+│   ├── src/npc/            # LiveKit room STT listener; in /practice, Director, VAD, barge-in, TTS
+│   ├── src/persist/        # PostgreSQL meeting state persistence
+│   ├── src/services/       # Shared LLM (with provider failover) and LiveKit clients
+│   ├── src/wingman/        # Kaki Wingman (per-seat helper, hybrid pgvector + FTS search, indexer)
+│   ├── src/workspace/      # Workspaces, memberships and AES-256-GCM encrypted tool credentials
+│   └── test/               # Server unit and integration tests
 ├── web/
-│   ├── src/auth/           # Sign-in check hook and session API
-│   ├── src/kaki/           # Scenario context, WebSocket hook and topic speech
+│   ├── src/auth/           # Session state hook and auth API client
+│   ├── src/kaki/           # Scenario context and typed WebSocket hook (useKaki)
 │   ├── src/landing/        # Public landing page
-│   ├── src/meeting/        # Shared meeting overlays
-│   ├── src/meeting/room/   # Meeting stage, dock, captions, meeting bar, task cards and phone layout
-│   ├── src/net/            # Fetch timeout helper
-│   ├── src/product/        # Sign-in, new meeting, workspace, join, team room and meeting history
-│   └── src/ui/             # Shared buttons, cards, labels and artifact links
-├── scenarios/kopitiam/     # Nanyang Kopi & Toast scenario, seed data and replay fixtures
+│   ├── src/meeting/        # Practice demo wrapper and shared overlays
+│   ├── src/meeting/room/   # Live stage, private dock, captions, task cards and mobile layout
+│   ├── src/net/            # Fetch timeout and plain-English error helpers
+│   ├── src/product/        # Sign-in, new meeting, workspace settings, guest join, history, legal, 404
+│   └── src/ui/             # Shared design tokens and UI primitives
+├── scenarios/              # Scenario packs: kopitiam sample workspace and ami-eval transcripts
 ├── docker/                 # Docker Compose stack and idempotent seed scripts
-├── scripts/                # Local and cloud launchers, preflight, playtests and click-through journeys
-├── wake/                   # Always-on wake page and its start/status API (Azure Static Web Apps)
-├── deploy/backup/          # Nightly Postgres dump, seven-dump retention and restore notes
-├── deploy/idle/            # Idle check that switches the cloud VM off when nobody uses it
-├── deploy/journald/        # 30-day cap on the cloud VM's journald logs
-├── deploy/systemd/         # The cloud VM's server and AI-colleague services, in production mode
-├── trailer/                # The demo trailer as a Remotion project: scenes, voices, music and render steps
-└── docs/                   # Practice meeting guide, testing guide, diagrams, screenshots and the poster for STePS (School of Computing Term Project Showcase)
+├── scripts/                # Local stack launcher, preflight checks, AI playtests and Chrome journeys
+├── deploy/
+│   ├── self-host/          # Caddyfile ({$KAKI_DOMAIN}) and Docker Compose override for self-hosting
+│   ├── systemd/            # Production systemd units (kaki-server.service, kaki-npc.service)
+│   ├── journald/           # 30-day systemd journal retention config
+│   └── backup/             # Nightly PostgreSQL backup script, systemd timer and restore guide
+├── trailer/                # Remotion project for the demo film (scenes, audio and render scripts)
+└── docs/                   # Practice meeting guide, testing guide, SVG diagrams, screenshots and poster
 ```
 
-## Sources
+## Open source and licensing
 
-Competitor sources, all vendor-authored:
+Kaki is released under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You may use, study, modify and self-host Kaki under the terms of the AGPL-3.0; running a modified version as a network service requires publishing the corresponding source under the same licence.
 
-- [Zoom AI Companion 3.0 press release](https://news.zoom.com/zoom-launches-ai-companion-3-0/) (2025)
-- [Copilot in Microsoft Teams meetings](https://support.microsoft.com/en-us/office/get-started-with-copilot-in-microsoft-teams-meetings-0bf9dd3c-96f7-44e2-8bb8-790bedf066b1) (undated live page)
-- [Otter Work Mode and Live Assist press release](https://otter.ai/blog/otter-rethinks-the-meeting-new-ai-preps-you-coaches-you-and-follows-through) (2026)
-- [Connect Jira to Otter.ai](https://help.otter.ai/hc/en-us/articles/40485786582551-Connect-Jira-to-Otter-ai) (2026)
-- [fireflies.ai homepage](https://fireflies.ai/) (undated live page)
-- [Using Ask Read actions](https://support.read.ai/hc/en-us/articles/48863788829971-Using-Ask-Read-actions) (2026)
+Direct npm dependencies use permissive licences: MIT (`react`, `react-dom`, `react-router-dom`, `vite`, `qrcode`, `ws`, `pg`, `tsx`, `vitest`, `microsoft-cognitiveservices-speech-sdk`), MIT-0 (`nodemailer`) and Apache-2.0 (`livekit-client`, `@livekit/components-react`, `livekit-server-sdk`, `@livekit/rtc-node`, `typescript`, `playwright`).
 
-Other sources:
+The optional Docker Compose services run as unmodified separate processes over HTTP, SMTP, CalDAV, WebRTC or PostgreSQL wire protocol:
 
-- [Mattermost licence FAQ](https://docs.mattermost.com/product-overview/faq-license.html)
-- [Wiki.js repository](https://github.com/requarks/wiki)
+| Service | Licence |
+| --- | --- |
+| PostgreSQL + `pgvector` | PostgreSQL Licence |
+| LiveKit server | Apache-2.0 |
+| Gitea | MIT |
+| Mailpit | MIT |
+| Mattermost Team Edition | Source AGPL-3.0; compiled binaries MIT |
+| Wiki.js | AGPL-3.0 |
+| Radicale | GPL-3.0 |
+
+Meeting audio and transcripts contain personal data. Teams self-hosting Kaki should inform participants, obtain consent, configure retention limits and review where speech and transcript data are processed (LiveKit for audio transport, Azure Speech for recognition, and the configured OpenAI-compatible LLM gateway for notes and drafts; setting `KAKI_REPLAY=1` replays a local transcript without live audio). All Nanyang Kopi & Toast names, records, emails and `demo` credentials in this repository are fictional.
+
+## Credits
+
+Created by **Xiao Xiao** (Kaki Host) and **Joshua Lum Zi Yuan** (Kaki Wingman).
+
+Kaki originated as a project in IT5007 at the National University of Singapore ([project poster](docs/poster/kaki-a1-poster.pdf)). Notetaker evaluation transcripts under `scenarios/ami-eval/meetings/` are derived from the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/) (Carletta et al., 2005) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Demo trailer voices in [`trailer/`](trailer/README.md) were generated with ElevenLabs and Azure Speech.

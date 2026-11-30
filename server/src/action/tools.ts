@@ -4,7 +4,7 @@ import { probeCalendar, type CalendarSettings } from './calendar';
 import { probeEmail, type EmailSettings, type EmailTransportFactory } from './email';
 import { probeGitea, type GiteaSettings } from './gitea';
 import { probeMattermost, type MattermostSettings } from './mattermost';
-import { DEFAULT_PROBE_TIMEOUT_MS, probeFailed, type ToolProbeResult } from './probe';
+import { DEFAULT_PROBE_TIMEOUT_MS, probeFailed, probeOk, type ToolProbeResult } from './probe';
 import { publicToolUrls } from './publicToolUrls';
 import { probeWiki, type WikiSettings } from './wiki';
 
@@ -22,6 +22,7 @@ const ACTION_ENV_REQUIREMENTS = {
   email: ['MAILPIT_SMTP_HOST', 'MAILPIT_SMTP_PORT', 'MAILPIT_URL', 'EMAIL_FROM'],
   wiki_page: ['WIKI_URL', 'WIKI_ADMIN_EMAIL', 'WIKI_ADMIN_PASSWORD'],
   calendar_event: ['CALDAV_URL'],
+  mcp_tool: [],
 } as const satisfies Record<ActionKind, readonly string[]>;
 
 const ACTION_TOOL_LABELS = {
@@ -30,6 +31,7 @@ const ACTION_TOOL_LABELS = {
   gitea_issue: 'Gitea issues',
   mattermost_post: 'Mattermost',
   wiki_page: 'Team wiki',
+  mcp_tool: 'MCP tools',
 } as const satisfies Record<ActionKind, string>;
 
 interface ActionToolStatus {
@@ -226,5 +228,7 @@ export async function probeActionTool(
         ? probeFailed('not configured', 'Team wiki is not configured: set WIKI_URL, WIKI_ADMIN_EMAIL and WIKI_ADMIN_PASSWORD.')
         : probeWiki(settings, fetchImpl, timeoutMs);
     }
+    case 'mcp_tool':
+      return probeOk('MCP tools are configured per workspace or in mcp.json.');
   }
 }

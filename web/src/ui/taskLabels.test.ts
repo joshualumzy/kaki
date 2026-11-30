@@ -1,6 +1,6 @@
 import type { Task } from '@kaki/shared';
 import { describe, expect, it } from 'vitest';
-import { artifactLinkText, taskStatusText } from './taskLabels';
+import { artifactLinkText, mcpTaskLabel, taskStatusText } from './taskLabels';
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -43,9 +43,37 @@ describe('artifactLinkText', () => {
     expect(artifactLinkText(task({ actionKind: 'wiki_page' }))).toBe('Open live in Wiki ↗');
     expect(artifactLinkText(task({ actionKind: 'email' }))).toBe('Open live in Mailpit ↗');
     expect(artifactLinkText(task({ actionKind: 'calendar_event' }))).toBe('Open live in Calendar ↗');
+    expect(
+      artifactLinkText(
+        task({
+          actionKind: 'mcp_tool',
+          mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear' },
+        }),
+      ),
+    ).toBe('Open live in Linear ↗');
+    expect(artifactLinkText(task({ actionKind: 'mcp_tool' }))).toBe('Open live in MCP ↗');
   });
 
   it('falls back to a generic artifact label', () => {
     expect(artifactLinkText(task())).toBe('Open live artifact ↗');
+  });
+
+  it('resolves mcpTaskLabel from mcpTarget.label, then fit.mcpLabel, then MCP', () => {
+    expect(
+      mcpTaskLabel(
+        task({
+          mcpTarget: { server: 'linear', tool: 'create_issue', label: 'Linear Target' },
+          fit: { status: 'ready', kind: 'mcp_tool', mcpLabel: 'Linear Fit', reason: 'Fits.' },
+        }),
+      ),
+    ).toBe('Linear Target');
+    expect(
+      mcpTaskLabel(
+        task({
+          fit: { status: 'ready', kind: 'mcp_tool', mcpLabel: 'Linear Fit', reason: 'Fits.' },
+        }),
+      ),
+    ).toBe('Linear Fit');
+    expect(mcpTaskLabel(task({ actionKind: 'mcp_tool' }))).toBe('MCP');
   });
 });

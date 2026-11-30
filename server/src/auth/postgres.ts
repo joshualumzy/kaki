@@ -1,6 +1,8 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
+  EmailAlreadyUsedError,
+  normalizeEmail,
   WorkspaceMemberError,
   type AuthStore,
   type SessionKind,
@@ -157,6 +159,19 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
     return row === undefined ? undefined : toUser(row);
   }
 
+  async function findUserByEmail(
+    client: Pool | PoolClient,
+    email: string,
+  ): Promise<UserRecord | undefined> {
+    const normalized = normalizeEmail(email);
+    const result = await client.query<UserRow>(
+      `select ${USER_COLUMNS} from users where lower(email) = $1`,
+      [normalized],
+    );
+    const row = result.rows[0];
+    return row === undefined ? undefined : toUser(row);
+  }
+
   async function ensurePersonalWorkspace(client: PoolClient, userId: string): Promise<void> {
     const existing = await client.query(
       `select 1
@@ -188,11 +203,125 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
       return row === undefined ? undefined : toUser(row);
     },
 
+    async findUserByEmail(email) {
+      return findUserByEmail(pool, email);
+    },
+
     async findUserByGoogleSub(googleSub) {
       return findUserByGoogleSub(pool, googleSub);
     },
 
+    async createPasswordUser({ name, email, passwordHash }) {
+      const normalized = normalizeEmail(email);
+      const trimmedName = name.trim();
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const existing = await client.query<UserRow>(
+          `select ${USER_COLUMNS} from users where lower(email) = $1 for update`,
+          [normalized],
+        );
+        if ((existing.rowCount ?? 0) > 0) {
+          await client.query('rollback');
+          throw new EmailAlreadyUsedError();
+        }
+        const userId = randomUUID();
+        const created = await client.query<UserRow>(
+          `insert into users (id, email, password_hash, google_sub, name, picture)
+           values ($1, $2, $3, null, $4, null)
+           returning ${USER_COLUMNS}`,
+          [userId, normalized, passwordHash, trimmedName],
+        );
+        const workspaceId = randomUUID();
+        await client.query(
+          `insert into workspaces (id, name, kind, created_by) values ($1, $2, 'personal', $3)`,
+          [workspaceId, 'My workspace', userId],
+        );
+        await client.query(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'admin')`,
+          [workspaceId, userId],
+        );
+        await client.query('commit');
+        const row = created.rows[0];
+        if (row === undefined) throw new Error('Postgres did not return the new user');
+        return toUser(row);
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined);
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+          throw new EmailAlreadyUsedError();
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
+    async setUserPassword({ userId, passwordHash }) {
+      const result = await pool.query('update users set password_hash = $2 where id = $1', [
+        userId,
+        passwordHash,
+      ]);
+      return (result.rowCount ?? 0) > 0;
+    },
+
+    async ensureLocalOwner({ email, name }) {
+      const normalized = normalizeEmail(email);
+      const trimmedName = name.trim();
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const existing = await client.query<UserRow>(
+          `select ${USER_COLUMNS} from users where lower(email) = $1 for update`,
+          [normalized],
+        );
+        const existingRow = existing.rows[0];
+        if (existingRow !== undefined) {
+          let row = existingRow;
+          if (existingRow.name !== trimmedName) {
+            const updated = await client.query<UserRow>(
+              `update users set name = $2 where id = $1 returning ${USER_COLUMNS}`,
+              [existingRow.id, trimmedName],
+            );
+            row = updated.rows[0] ?? existingRow;
+          }
+          await ensurePersonalWorkspace(client, row.id);
+          await client.query('commit');
+          return toUser(row);
+        }
+        const userId = randomUUID();
+        const created = await client.query<UserRow>(
+          `insert into users (id, email, password_hash, google_sub, name, picture)
+           values ($1, $2, null, null, $3, null)
+           returning ${USER_COLUMNS}`,
+          [userId, normalized, trimmedName],
+        );
+        const workspaceId = randomUUID();
+        await client.query(
+          `insert into workspaces (id, name, kind, created_by) values ($1, $2, 'personal', $3)`,
+          [workspaceId, 'My workspace', userId],
+        );
+        await client.query(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'admin')`,
+          [workspaceId, userId],
+        );
+        await client.query('commit');
+        const row = created.rows[0];
+        if (row === undefined) throw new Error('Postgres did not return the local owner');
+        return toUser(row);
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined);
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+          const raced = await findUserByEmail(pool, normalized);
+          if (raced !== undefined) return raced;
+        }
+        throw error;
+      } finally {
+        client.release();
+      }
+    },
+
     async createGoogleUser({ googleSub, name, email, picture = null }) {
+      const emailKey = normalizeEmail(email);
       const client = await pool.connect();
       try {
         await client.query('begin');
@@ -202,6 +331,16 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
         );
         const subRow = existingBySub.rows[0];
         if (subRow !== undefined) {
+          if (normalizeEmail(subRow.email) !== emailKey) {
+            const conflict = await client.query(
+              'select 1 from users where lower(email) = $1 and id <> $2 for update',
+              [emailKey, subRow.id],
+            );
+            if ((conflict.rowCount ?? 0) > 0) {
+              await client.query('rollback');
+              throw new EmailAlreadyUsedError('That email already belongs to another account.');
+            }
+          }
           const updated = await client.query<UserRow>(
             `update users set name = $2, email = $3, picture = $4 where id = $1 returning ${USER_COLUMNS}`,
             [subRow.id, name, email, picture],
@@ -212,13 +351,20 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
         }
 
         const existingByEmail = await client.query<UserRow>(
-          `select ${USER_COLUMNS} from users where email = $1 for update`,
-          [email],
+          `select ${USER_COLUMNS} from users where lower(email) = $1 for update`,
+          [emailKey],
         );
         const emailRow = existingByEmail.rows[0];
         if (emailRow !== undefined) {
           if (emailRow.google_sub !== null && emailRow.google_sub !== googleSub) {
-            throw new Error('That email already belongs to another Google account.');
+            await client.query('rollback');
+            throw new EmailAlreadyUsedError('That email already belongs to another Google account.');
+          }
+          if (emailRow.password_hash !== null) {
+            await client.query('rollback');
+            throw new EmailAlreadyUsedError(
+              'An account with that email already exists. Sign in with your email and password instead.',
+            );
           }
           const linked = await client.query<UserRow>(
             `update users set google_sub = $2, name = $3, picture = $4 where id = $1 returning ${USER_COLUMNS}`,
@@ -256,6 +402,7 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
           // A simultaneous first sign-in may have inserted the same google_sub; use that row.
           const raced = await findUserByGoogleSub(pool, googleSub);
           if (raced !== undefined) return raced;
+          throw new EmailAlreadyUsedError('An account with that email already exists.');
         }
         throw error;
       } finally {
@@ -264,11 +411,38 @@ export function createPostgresAuthStore(pool: Pool): AuthStore {
     },
 
     async updateUserProfile({ id, name, email, picture }) {
-      if (picture === undefined) {
-        await pool.query('update users set name = $2, email = $3 where id = $1', [id, name, email]);
-        return;
+      const emailKey = normalizeEmail(email);
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        const conflict = await client.query(
+          'select 1 from users where lower(email) = $1 and id <> $2 for update',
+          [emailKey, id],
+        );
+        if ((conflict.rowCount ?? 0) > 0) {
+          await client.query('rollback');
+          throw new EmailAlreadyUsedError('That email already belongs to another account.');
+        }
+        if (picture === undefined) {
+          await client.query('update users set name = $2, email = $3 where id = $1', [id, name, email]);
+        } else {
+          await client.query('update users set name = $2, email = $3, picture = $4 where id = $1', [
+            id,
+            name,
+            email,
+            picture,
+          ]);
+        }
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined);
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+          throw new EmailAlreadyUsedError('That email already belongs to another account.');
+        }
+        throw error;
+      } finally {
+        client.release();
       }
-      await pool.query('update users set name = $2, email = $3, picture = $4 where id = $1', [id, name, email, picture]);
     },
 
     async createSession(session) {

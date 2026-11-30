@@ -1,5 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { assertLlmEnv, createFakeLlm, createOpenAiLlm, LlmError, llmFromEnv, smartLlmFromEnv, parseJsonReply, serverSentData } from '../../src/services/llm';
+import {
+  assertLlmEnv,
+  createFakeLlm,
+  createOpenAiLlm,
+  LlmError,
+  llmFromEnv,
+  llmSlotsFromEnv,
+  parseJsonReply,
+  providerSettings,
+  redactSecrets,
+  requiredLlmSecrets,
+  serverSentData,
+  smartLlmFromEnv,
+  withFallback,
+  type LlmClient,
+} from '../../src/services/llm';
 
 afterEach(() => vi.useRealTimers());
 
@@ -258,6 +273,85 @@ describe('OpenAI-compatible LLM client', () => {
         KAKI_LLM_BACKUP: 'none',
       }),
     ).not.toThrow();
+  });
+});
+
+describe('credential redaction', () => {
+  const key = 'sk-fake-provider-key-123';
+  const rejectedBody = `{"error":{"message":"Invalid API key provided: ${key}"}}`;
+
+  it('keeps the configured key out of a failed chat completion', async () => {
+    const llm = createOpenAiLlm({
+      baseUrl: 'https://gateway.example',
+      apiKey: key,
+      model: 'm',
+      fetchImpl: async () => new Response(rejectedBody, { status: 401 }),
+    });
+
+    const error = await llm.complete([]).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmError);
+    expect(String((error as Error).message)).toContain('HTTP 401');
+    expect(String((error as Error).message)).not.toContain(key);
+  });
+
+  it('keeps the configured key out of a failed stream request', async () => {
+    const llm = createOpenAiLlm({
+      baseUrl: 'https://gateway.example',
+      apiKey: key,
+      model: 'm',
+      fetchImpl: async () => new Response(rejectedBody, { status: 401 }),
+    });
+
+    const error = await collect(llm.stream!([])).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(LlmError);
+    expect(String((error as Error).message)).toContain('HTTP 401');
+    expect(String((error as Error).message)).not.toContain(key);
+  });
+
+  it('keeps the key out of the fallback warning when the primary rejects the key', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', async (url: unknown) =>
+      String(url).startsWith('https://secret-primary.example')
+        ? new Response(rejectedBody, { status: 401 })
+        : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })),
+    );
+    try {
+      const llm = llmFromEnv({
+        KAKI_LLM_MAIN: 'soclaas',
+        KAKI_LLM_BACKUP: 'deepseek',
+        SOCLAAS_LLM_BASE_URL: 'https://secret-primary.example/v1',
+        SOCLAAS_LLM_API_KEY: key,
+        SOCLAAS_LLM_MODEL: 'primary-model',
+        DEEPSEEK_LLM_BASE_URL: 'https://fallback.example/v1',
+        FEIFEI_DEEPSEEK_API_KEY: 'fallback-key',
+        DEEPSEEK_LLM_MODEL: 'fallback-model',
+      })!;
+
+      expect(await llm.complete([])).toBe('ok');
+      const warning = warn.mock.calls.map((call) => String(call[0])).join('\n');
+      expect(warning).toContain('HTTP 401');
+      expect(warning).not.toContain(key);
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
+    }
+  });
+
+  it('redacts configured keys, sk-shaped tokens and Bearer tokens', () => {
+    expect(redactSecrets('Invalid key sk-live-abcdef1234 for Bearer tok_abc', ['configured-secret'])).toBe(
+      'Invalid key [redacted] for Bearer [redacted]',
+    );
+    expect(redactSecrets('Echo: configured-secret and plain-secret', ['configured-secret'])).toBe(
+      'Echo: [redacted] and plain-secret',
+    );
   });
 });
 
@@ -847,5 +941,323 @@ describe('fallback warnings', () => {
     expect(warnings).toHaveLength(1);
     expectSafeWarning(warnings[0]!);
     expect(warnings[0]).toContain('HTTP 503');
+  });
+});
+
+describe('fallback cooldown', () => {
+  it('skips primary on immediate subsequent complete and stream calls during cooldown', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let clock = 1_000;
+    let primaryCompleteCalls = 0;
+    let primaryStreamCalls = 0;
+    let fallbackCompleteCalls = 0;
+    let fallbackStreamCalls = 0;
+
+    const primary: LlmClient = {
+      async complete() {
+        primaryCompleteCalls += 1;
+        throw new LlmError('primary timed out');
+      },
+      async *stream() {
+        primaryStreamCalls += 1;
+        yield* [];
+        throw new LlmError('primary stream timed out');
+      },
+    };
+    const fallback: LlmClient = {
+      async complete() {
+        fallbackCompleteCalls += 1;
+        return 'from-fallback';
+      },
+      async *stream() {
+        fallbackStreamCalls += 1;
+        yield 'fallback-chunk';
+      },
+    };
+
+    try {
+      const llm = withFallback(primary, fallback, 'x-test-2', 'deepseek-flash', {
+        cooldownMs: 60_000,
+        now: () => clock,
+      });
+
+      expect(await llm.complete([])).toBe('from-fallback');
+      expect(primaryCompleteCalls).toBe(1);
+      expect(fallbackCompleteCalls).toBe(1);
+
+      clock += 5_000;
+      expect(await llm.complete([])).toBe('from-fallback');
+      expect(await collect(llm.stream!([]))).toEqual(['fallback-chunk']);
+      expect(primaryCompleteCalls).toBe(1);
+      expect(primaryStreamCalls).toBe(0);
+      expect(fallbackCompleteCalls).toBe(2);
+      expect(fallbackStreamCalls).toBe(1);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('arms cooldown when stream fails before yielding any chunk', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let clock = 1_000;
+    let primaryCompleteCalls = 0;
+    let primaryStreamCalls = 0;
+
+    const primary: LlmClient = {
+      async complete() {
+        primaryCompleteCalls += 1;
+        return 'primary-ok';
+      },
+      async *stream() {
+        primaryStreamCalls += 1;
+        yield* [];
+        throw new LlmError('first chunk timeout');
+      },
+    };
+    const fallback: LlmClient = {
+      async complete() {
+        return 'fallback-ok';
+      },
+      async *stream() {
+        yield 'fallback-stream';
+      },
+    };
+
+    try {
+      const llm = withFallback(primary, fallback, 'x-test-2', 'deepseek-flash', {
+        cooldownMs: 60_000,
+        now: () => clock,
+      });
+
+      expect(await collect(llm.stream!([]))).toEqual(['fallback-stream']);
+      expect(primaryStreamCalls).toBe(1);
+
+      clock += 1_000;
+      expect(await llm.complete([])).toBe('fallback-ok');
+      expect(await collect(llm.stream!([]))).toEqual(['fallback-stream']);
+      expect(primaryCompleteCalls).toBe(0);
+      expect(primaryStreamCalls).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not arm cooldown when a caller-supplied signal is aborted', async () => {
+    let clock = 1_000;
+    let primaryCompleteCalls = 0;
+    let primaryStreamCalls = 0;
+
+    const primary: LlmClient = {
+      async complete(_messages, options) {
+        primaryCompleteCalls += 1;
+        if (options?.signal?.aborted === true) throw new Error('caller aborted complete');
+        return 'primary-ok';
+      },
+      async *stream(_messages, options) {
+        primaryStreamCalls += 1;
+        if (options?.signal?.aborted === true) throw new Error('caller aborted stream');
+        yield 'primary-chunk';
+      },
+    };
+    const fallback: LlmClient = {
+      async complete() {
+        return 'fallback-ok';
+      },
+      async *stream() {
+        yield 'fallback-chunk';
+      },
+    };
+
+    const llm = withFallback(primary, fallback, 'x-test-2', 'deepseek-flash', {
+      cooldownMs: 60_000,
+      now: () => clock,
+    });
+
+    const aborted = new AbortController();
+    aborted.abort();
+
+    await expect(llm.complete([], { signal: aborted.signal })).rejects.toThrow('caller aborted complete');
+    await expect(collect(llm.stream!([], { signal: aborted.signal }))).rejects.toThrow('caller aborted stream');
+
+    clock += 100;
+    expect(await llm.complete([])).toBe('primary-ok');
+    expect(await collect(llm.stream!([]))).toEqual(['primary-chunk']);
+    expect(primaryCompleteCalls).toBe(2);
+    expect(primaryStreamCalls).toBe(2);
+  });
+
+  it('probes primary again once cooldown expires, resetting on success and re-arming on failure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let clock = 1_000;
+    let primaryHealthy = false;
+    let primaryCalls = 0;
+    let fallbackCalls = 0;
+
+    const primary: LlmClient = {
+      async complete() {
+        primaryCalls += 1;
+        if (!primaryHealthy) throw new LlmError('still down');
+        return 'primary-recovered';
+      },
+    };
+    const fallback: LlmClient = {
+      async complete() {
+        fallbackCalls += 1;
+        return 'from-fallback';
+      },
+    };
+
+    try {
+      const llm = withFallback(primary, fallback, 'x-test-2', 'deepseek-flash', {
+        cooldownMs: 10_000,
+        now: () => clock,
+      });
+
+      expect(await llm.complete([])).toBe('from-fallback');
+      expect(primaryCalls).toBe(1);
+      expect(fallbackCalls).toBe(1);
+
+      // Advance past cooldown while primary is still unhealthy: probes primary and re-arms cooldown.
+      clock += 10_000;
+      expect(await llm.complete([])).toBe('from-fallback');
+      expect(primaryCalls).toBe(2);
+      expect(fallbackCalls).toBe(2);
+
+      // Before the re-armed cooldown expires, primary is skipped even if it recovered.
+      primaryHealthy = true;
+      clock += 9_999;
+      expect(await llm.complete([])).toBe('from-fallback');
+      expect(primaryCalls).toBe(2);
+      expect(fallbackCalls).toBe(3);
+
+      // Once the re-armed cooldown expires, primary is probed and succeeds, clearing cooldown.
+      clock += 1;
+      expect(await llm.complete([])).toBe('primary-recovered');
+      expect(await llm.complete([])).toBe('primary-recovered');
+      expect(primaryCalls).toBe(4);
+      expect(fallbackCalls).toBe(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('honours KAKI_LLM_FALLBACK_COOLDOWN_MS and rejects non-positive values', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let clock = 0;
+    let primaryHits = 0;
+    vi.stubGlobal('fetch', async (url: unknown) => {
+      if (String(url).includes('soclaas')) {
+        primaryHits += 1;
+        return new Response('slow gateway', { status: 504 });
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+
+    const env = {
+      SOCLAAS_LLM_API_KEY: 'k',
+      FEIFEI_DEEPSEEK_API_KEY: 'd',
+      KAKI_LLM_FALLBACK_COOLDOWN_MS: '5000',
+    };
+
+    try {
+      expect(() => llmFromEnv({ ...env, KAKI_LLM_FALLBACK_COOLDOWN_MS: '0' })).toThrow(
+        /KAKI_LLM_FALLBACK_COOLDOWN_MS/,
+      );
+      expect(() => llmFromEnv({ ...env, KAKI_LLM_FALLBACK_COOLDOWN_MS: 'never' })).toThrow(
+        /KAKI_LLM_FALLBACK_COOLDOWN_MS/,
+      );
+
+      const llm = smartLlmFromEnv(env, { now: () => clock })!;
+      await llm.complete([]);
+      clock = 4_999;
+      await llm.complete([]);
+      expect(primaryHits).toBe(1);
+
+      clock = 5_000;
+      await llm.complete([]);
+      expect(primaryHits).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('single-key BYOK and smart slot defaults', () => {
+  it('starts cleanly with only OPENAI_API_KEY and uses sensible OpenAI-compatible defaults', async () => {
+    const env = { OPENAI_API_KEY: 'sk-openai' };
+
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'openai', backup: 'none' });
+    expect(requiredLlmSecrets(env)).toEqual(['OPENAI_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'openai', backup: 'none' });
+    expect(providerSettings('openai', env)).toEqual({
+      name: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-openai',
+      model: 'gpt-4o-mini',
+      smartModel: 'gpt-4o',
+      reasoningControl: false,
+    });
+
+    const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', async (url: unknown, init: { body: string }) => {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+    try {
+      await llmFromEnv(env)!.complete([], { json: true });
+      await smartLlmFromEnv(env)!.complete([], { json: true });
+      await smartLlmFromEnv({ ...env, OPENAI_LLM_MODEL: 'llama-3.3-70b' })!.complete([], { json: true });
+      await smartLlmFromEnv({
+        ...env,
+        OPENAI_LLM_MODEL: 'llama-3.3-70b',
+        OPENAI_LLM_SMART_MODEL: 'deepseek-r1',
+        OPENAI_LLM_REASONING_CONTROL: '1',
+      })!.complete([], { json: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(requests[0]!.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(requests[0]!.body.model).toBe('gpt-4o-mini');
+    expect('reasoning_effort' in requests[0]!.body).toBe(false);
+    expect(requests[1]!.body.model).toBe('gpt-4o');
+    expect('reasoning_effort' in requests[1]!.body).toBe(false);
+    // Custom OPENAI_LLM_MODEL becomes the smart model default when OPENAI_LLM_SMART_MODEL is unset.
+    expect(requests[2]!.body.model).toBe('llama-3.3-70b');
+    expect(requests[3]!.body.model).toBe('deepseek-r1');
+    expect(requests[3]!.body.reasoning_effort).toBe('none');
+  });
+
+  it('pairs OPENAI_API_KEY with FEIFEI_DEEPSEEK_API_KEY as backup when SOCLAAS_LLM_API_KEY is absent', () => {
+    const env = { OPENAI_API_KEY: 'sk-openai', FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' };
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'openai', backup: 'deepseek' });
+    expect(requiredLlmSecrets(env)).toEqual(['OPENAI_API_KEY', 'FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'openai', backup: 'deepseek' });
+  });
+
+  it('starts cleanly with only FEIFEI_DEEPSEEK_API_KEY and does not demand SOCLAAS_LLM_API_KEY', () => {
+    const env = { FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek' };
+    expect(llmSlotsFromEnv(env)).toEqual({ main: 'deepseek', backup: 'none' });
+    expect(requiredLlmSecrets(env)).toEqual(['FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(env)).toEqual({ main: 'deepseek', backup: 'none' });
+    expect(llmFromEnv(env)).toBeDefined();
+    expect(smartLlmFromEnv(env)).toBeDefined();
+  });
+
+  it('starts cleanly with only SOCLAAS_LLM_API_KEY and preserves Infisical dual-key soclaas + deepseek slots', () => {
+    expect(assertLlmEnv({ SOCLAAS_LLM_API_KEY: 'sk-soclaas' })).toEqual({
+      main: 'soclaas',
+      backup: 'none',
+    });
+
+    const infisicalEnv = {
+      SOCLAAS_LLM_API_KEY: 'sk-soclaas',
+      FEIFEI_DEEPSEEK_API_KEY: 'sk-deepseek',
+    };
+    expect(llmSlotsFromEnv(infisicalEnv)).toEqual({ main: 'soclaas', backup: 'deepseek' });
+    expect(requiredLlmSecrets(infisicalEnv)).toEqual(['SOCLAAS_LLM_API_KEY', 'FEIFEI_DEEPSEEK_API_KEY']);
+    expect(assertLlmEnv(infisicalEnv)).toEqual({ main: 'soclaas', backup: 'deepseek' });
   });
 });

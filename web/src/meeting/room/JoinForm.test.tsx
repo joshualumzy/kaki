@@ -62,6 +62,10 @@ describe('JoinForm', () => {
     const { role } = setup();
     expect(screen.getByText('Launch readiness')).toBeTruthy();
     expect(screen.getByText('Practice meeting')).toBeTruthy();
+    expect(screen.getByText('Simulated demo')).toBeTruthy();
+    expect(
+      screen.getByText('Simulated demo meeting with AI colleagues from Nanyang Kopi.'),
+    ).toBeTruthy();
     expect(screen.queryByText('Live meeting')).toBeNull();
     expect([...role.options].map((option) => option.text)).toEqual(['Producer', 'Marketing Lead']);
   });

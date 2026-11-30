@@ -1,6 +1,6 @@
 import { isObject, type Fact, type Role, type SearchCompanyData } from '@kaki/shared';
 import type { Pool } from 'pg';
-import { chatComplete, embedText, gatewayConfigFromEnv } from './gateway';
+import { chatComplete, embedText, embeddingsEnabled, gatewayConfigFromEnv } from './gateway';
 import { isoDay } from './dates';
 
 const RETRIEVAL_LIMIT = 8;
@@ -26,7 +26,8 @@ export interface RetrievedChunk {
 
 /** Everything the company search needs, injected so tests can use fakes. */
 export interface SearchDeps {
-  embed(text: string): Promise<number[]>;
+  /** Optional embedding step; when omitted, retrieval runs in Postgres full-text mode only. */
+  embed?: (text: string) => Promise<number[]>;
   chat(prompt: string): Promise<string>;
   retrieve(embedding: number[], question: string, limit: number): Promise<RetrievedChunk[]>;
   /** Called with the retrieved chunks, so a check script can inspect the ranking. */
@@ -86,7 +87,7 @@ ${records}`;
 /** Create the company search used by the Wingman knowledge module. */
 export function createSearchCompanyData(deps: SearchDeps): SearchCompanyData {
   return async (question, role) => {
-    const embedding = await deps.embed(question);
+    const embedding = deps.embed === undefined ? [] : await deps.embed(question);
     const chunks = await deps.retrieve(embedding, question, RETRIEVAL_LIMIT);
     deps.onRetrieved?.(chunks);
     if (chunks.length === 0) return [];
@@ -163,6 +164,29 @@ export interface RetrievalQueries {
   keyword: { text: string; values: unknown[] };
 }
 
+/** Build the workspace-scoped Postgres full-text (`tsvector`) retrieval query. */
+export function buildKeywordQuery(
+  workspaceId: string,
+  question: string,
+  limit: number,
+): { text: string; values: unknown[] } {
+  // Questions are full sentences, so any of their words may match (OR), and chunks matching more of them
+  // rank higher. The lexemes come from the same 'english' parser as text_tsv, quoted so they cast to a
+  // tsquery exactly; a question with no usable words gives NULL and matches nothing.
+  return {
+    text: `WITH q AS (
+         SELECT (SELECT string_agg(quote_literal(lexeme), ' | ')
+                   FROM unnest(tsvector_to_array(to_tsvector('english', $1))) AS lexeme)::tsquery AS query
+       )
+       SELECT source, ref, text, published_at
+         FROM knowledge_chunks, q
+        WHERE workspace_id = $2 AND text_tsv @@ q.query
+        ORDER BY ts_rank_cd(text_tsv, q.query) DESC
+        LIMIT $3`,
+    values: [question, workspaceId, limit],
+  };
+}
+
 /**
  * Build both hybrid queries for one workspace. Every query names its workspace in the WHERE
  * clause, so a search can only ever read the records of the meeting's own workspace.
@@ -185,37 +209,27 @@ export function buildRetrievalQueries(
         LIMIT $3`,
       values: [workspaceId, `[${embedding.join(',')}]`, limit, MIN_VECTOR_SIMILARITY],
     },
-    // Questions are full sentences, so any of their words may match (OR), and chunks matching more of them
-    // rank higher. The lexemes come from the same 'english' parser as text_tsv, quoted so they cast to a
-    // tsquery exactly; a question with no usable words gives NULL and matches nothing.
-    keyword: {
-      text: `WITH q AS (
-         SELECT (SELECT string_agg(quote_literal(lexeme), ' | ')
-                   FROM unnest(tsvector_to_array(to_tsvector('english', $1))) AS lexeme)::tsquery AS query
-       )
-       SELECT source, ref, text, published_at
-         FROM knowledge_chunks, q
-        WHERE workspace_id = $2 AND text_tsv @@ q.query
-        ORDER BY ts_rank_cd(text_tsv, q.query) DESC
-        LIMIT $3`,
-      values: [question, workspaceId, limit],
-    },
+    keyword: buildKeywordQuery(workspaceId, question, limit),
   };
 }
 
 /**
- * Read the hybrid candidates from Postgres: nearest chunks by pgvector cosine distance that clear
- * MIN_VECTOR_SIMILARITY, plus full-text matches that actually match the question, merged with RRF.
- * A question whose full-text query has no usable words simply contributes no keyword rows; a
- * question with no qualifying vector or keyword rows returns no chunks at all.
+ * Read candidates from Postgres. When an embedding vector is supplied, runs hybrid pgvector cosine
+ * distance + full-text `tsvector` queries merged with RRF. When embeddings are disabled (`embedding`
+ * is empty or undefined), skips the vector query and ranks results by `tsvector` full-text match.
  */
 export async function retrieveFromPostgres(
   pool: Pool,
   workspaceId: string,
-  embedding: number[],
+  embedding: number[] | null | undefined,
   question: string,
   limit: number,
 ): Promise<RetrievedChunk[]> {
+  if (embedding === undefined || embedding === null || embedding.length === 0) {
+    const keywordQuery = buildKeywordQuery(workspaceId, question, limit);
+    const keyword = await pool.query<ChunkRow>(keywordQuery.text, keywordQuery.values);
+    return toChunks(keyword.rows).slice(0, limit);
+  }
   const queries = buildRetrievalQueries(workspaceId, embedding, question, limit);
   const [vector, keyword] = await Promise.all([
     pool.query<ChunkRow>(queries.vector.text, queries.vector.values),
@@ -234,10 +248,17 @@ export function createCompanySearchFromEnv(
   workspaceId: string,
 ): SearchCompanyData {
   const config = gatewayConfigFromEnv(env);
+  const useEmbeddings = embeddingsEnabled(config);
   return createSearchCompanyData({
-    embed: (text) => embedText(config, text),
+    ...(useEmbeddings ? { embed: (text) => embedText(config, text) } : {}),
     chat: (prompt) => chatComplete(config, prompt),
     retrieve: (embedding, question, limit) =>
-      retrieveFromPostgres(pool, workspaceId, embedding, question, limit),
+      retrieveFromPostgres(
+        pool,
+        workspaceId,
+        useEmbeddings ? embedding : undefined,
+        question,
+        limit,
+      ),
   });
 }

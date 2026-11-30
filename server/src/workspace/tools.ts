@@ -11,11 +11,20 @@ import {
   wikiFromEnv,
 } from '../action/tools';
 import type { WikiSettings } from '../action/wiki';
+import type { McpHttpServerSettings } from '../mcp/config';
+import { decodeMcpSecret } from '../mcp/config';
 import { SAMPLE_WORKSPACE_ID } from './constants';
 import { decryptSecret, encryptSecret, parseSecretKey } from './secrets';
 
-/** The five tool kinds a workspace can connect. */
-export const WORKSPACE_TOOL_KINDS = ['mattermost', 'gitea', 'wiki', 'email', 'calendar'] as const;
+/** The six tool kinds a workspace can connect. */
+export const WORKSPACE_TOOL_KINDS = [
+  'mattermost',
+  'gitea',
+  'wiki',
+  'email',
+  'calendar',
+  'mcp',
+] as const;
 export type WorkspaceToolKind = (typeof WORKSPACE_TOOL_KINDS)[number];
 
 /** True when the value names a workspace tool kind. */
@@ -30,6 +39,7 @@ export interface WorkspaceTools {
   wiki?: WikiSettings;
   email?: EmailSettings;
   calendar?: CalendarSettings;
+  mcp?: McpHttpServerSettings;
   readOnly: boolean;
 }
 
@@ -116,7 +126,13 @@ export function settingsForRecord(
   record: WorkspaceToolRecord,
   token: string,
   env: NodeJS.ProcessEnv = process.env,
-): MattermostSettings | GiteaSettings | WikiSettings | EmailSettings | CalendarSettings {
+):
+  | MattermostSettings
+  | GiteaSettings
+  | WikiSettings
+  | EmailSettings
+  | CalendarSettings
+  | McpHttpServerSettings {
   switch (record.kind) {
     case 'mattermost':
       return {
@@ -161,6 +177,18 @@ export function settingsForRecord(
           ? {}
           : { calendar: stringSetting(record.settings, 'calendar') }),
       };
+    case 'mcp': {
+      // The secret holds the plain bearer token (older rows), or — when the URL carries its
+      // credentials in the query string — a JSON blob with the full URL and the token together.
+      // The runtime always connects through the full URL, never the redacted display one.
+      const secret = decodeMcpSecret(token);
+      const bearer = secret.token ?? '';
+      return {
+        name: stringSetting(record.settings, 'name'),
+        url: secret.url ?? stringSetting(record.settings, 'url'),
+        ...(bearer === '' ? {} : { token: bearer }),
+      };
+    }
   }
 }
 
@@ -204,6 +232,9 @@ export function createWorkspaceToolSource(
             break;
           case 'calendar':
             tools.calendar = settings as CalendarSettings;
+            break;
+          case 'mcp':
+            tools.mcp = settings as McpHttpServerSettings;
             break;
         }
       }

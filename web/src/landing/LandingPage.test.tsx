@@ -43,8 +43,25 @@ describe('LandingPage', () => {
     );
   });
 
-  it('links to the practice meeting', () => {
+  it('sends a local-mode owner straight to /new without stopping at sign-in', () => {
+    mocks.state = {
+      status: 'ready',
+      me: {
+        authEnabled: true,
+        kind: null,
+        providers: { google: false, password: false, local: true },
+      },
+    };
     renderPage();
+    expect(screen.getByRole('link', { name: 'Run a team meeting' }).getAttribute('href')).toBe(
+      '/new',
+    );
+  });
+
+  it('links to the practice meeting and badges it as a simulated demo', () => {
+    renderPage();
+    const card = screen.getByRole('region', { name: 'Try a practice meeting' });
+    expect(card.textContent).toContain('Simulated demo');
     expect(screen.getByRole('link', { name: 'Try a practice meeting' }).getAttribute('href')).toBe('/practice');
   });
 

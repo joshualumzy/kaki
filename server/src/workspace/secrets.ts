@@ -1,4 +1,12 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Default path where local single-user mode persists its auto-generated tool encryption key. */
+export const DEFAULT_LOCAL_SECRET_KEY_PATH = fileURLToPath(
+  new URL('../../../.live-logs/local-secret-key', import.meta.url),
+);
 
 /** The message for every operation that needs the server's tool encryption key but has none. */
 export const SECRET_KEY_MISSING_MESSAGE =
@@ -54,6 +62,44 @@ export function hasSecretKey(env: NodeJS.ProcessEnv = process.env): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Load or generate a persistent 32-byte base64 `KAKI_SECRET_KEY` for local mode when unset.
+ * Saved with mode 0600 and never printed to stdout.
+ */
+export function ensureLocalSecretKey({
+  env = process.env,
+  filePath = DEFAULT_LOCAL_SECRET_KEY_PATH,
+}: {
+  env?: NodeJS.ProcessEnv;
+  filePath?: string;
+} = {}): void {
+  if (env.KAKI_SECRET_KEY !== undefined && env.KAKI_SECRET_KEY.trim() !== '') return;
+
+  try {
+    const existing = readFileSync(filePath, 'utf8').trim();
+    parseSecretKey(existing);
+    try {
+      chmodSync(filePath, 0o600);
+    } catch {
+      // Best-effort permission tightening on filesystems that support POSIX modes.
+    }
+    env.KAKI_SECRET_KEY = existing;
+    return;
+  } catch {
+    // Missing or unreadable file: generate a fresh 32-byte key below.
+  }
+
+  mkdirSync(dirname(filePath), { recursive: true });
+  const generated = randomBytes(32).toString('base64');
+  writeFileSync(filePath, `${generated}\n`, { mode: 0o600 });
+  try {
+    chmodSync(filePath, 0o600);
+  } catch {
+    // Best-effort permission tightening on filesystems that support POSIX modes.
+  }
+  env.KAKI_SECRET_KEY = generated;
 }
 
 /** Log the missing tool encryption key once at startup, in plain words. */

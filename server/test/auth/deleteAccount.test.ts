@@ -393,9 +393,18 @@ describe('delete account', () => {
     const benMeeting = await createMeeting(ben.cookie, benTeam.workspace.id, 'Ben team meeting');
     expect(await app.registry.get(benMeeting)).toBeDefined();
 
+    // Ada follows the meeting's lifecycle from her seat in it; a member with no seat is refused.
+    const seated = await request('POST', `/api/meetings/${benMeeting}/livekit/token`, {
+      cookie: ada.cookie,
+      body: { participantName: 'Ada' },
+    });
+    expect(seated.status).toBe(200);
+    const seatCookie = seated.headers.get('set-cookie')?.split(';')[0];
+    if (seatCookie === undefined) throw new Error('Taking a seat did not set a cookie');
+
     const socket = new WebSocket(
       `ws://127.0.0.1:${port}/ws?meeting=${benMeeting}&audience=lifecycle`,
-      { headers: { cookie: ada.cookie } },
+      { headers: { cookie: seatCookie } },
     );
     await new Promise<void>((resolve, reject) => {
       socket.once('open', () => resolve());
@@ -407,15 +416,15 @@ describe('delete account', () => {
       }),
     );
 
-    expect((await deleteAccount(ada.cookie, { confirm: 'DELETE' })).status).toBe(200);
+    expect((await deleteAccount(seatCookie, { confirm: 'DELETE' })).status).toBe(200);
     await closed;
     socket.terminate();
 
     // Signed out is a normal state for auth/me: 200 with no session, never the deleted account.
-    const me = await request('GET', '/api/auth/me', { cookie: ada.cookie });
+    const me = await request('GET', '/api/auth/me', { cookie: seatCookie });
     expect(me.status).toBe(200);
     expect(await me.json()).toMatchObject({ kind: null });
-    const workspaces = await request('GET', '/api/workspaces', { cookie: ada.cookie });
+    const workspaces = await request('GET', '/api/workspaces', { cookie: seatCookie });
     expect(workspaces.status).toBe(401);
 
     // Ben's workspace survives with Ada's membership removed.

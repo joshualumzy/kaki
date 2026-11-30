@@ -1,8 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ACTION_KIND_LABELS, assigneeLabel, type KakiCommand, type Scenario, type Task } from '@kaki/shared';
 import { useKaki, useScenario, type KakiRejection } from '../../kaki';
-import { Avatar, artifactLinkText, Button, Card, RejectionBanner, StatusPill, resolveArtifactUrl, taskStatusText } from '../../ui';
+import {
+  Avatar,
+  artifactLinkText,
+  Button,
+  Card,
+  mcpTaskLabel,
+  RejectionBanner,
+  StatusPill,
+  resolveArtifactUrl,
+  taskStatusText,
+} from '../../ui';
 import './activeRoleCards.css';
+
+function hasArtifactLink(task: Task): boolean {
+  return task.artifactUrl !== undefined && task.artifactUrl.trim() !== '';
+}
 
 function needsAction(task: Task): boolean {
   switch (task.status) {
@@ -12,7 +26,7 @@ function needsAction(task: Task): boolean {
     case 'COMPLETED':
       return true;
     case 'SYNCED':
-      return task.artifactUrl !== undefined;
+      return hasArtifactLink(task);
     case 'CLAIMED':
       return true;
     case 'RUNNING':
@@ -34,8 +48,14 @@ function completedPlatformSummary(task: Task): string {
       return `✓ Email sent to ${task.draft?.target || 'recipient'} — open Mailpit to view the live email.`;
     case 'calendar_event':
       return '✓ Meeting scheduled on Team Calendar — open Calendar to view the live invite.';
+    case 'mcp_tool': {
+      const label = mcpTaskLabel(task);
+      return hasArtifactLink(task)
+        ? `✓ Completed in ${label} — click below to view.`
+        : `✓ Completed in ${label}.`;
+    }
     default:
-      return '✓ Published live — click below to view.';
+      return hasArtifactLink(task) ? '✓ Published live — click below to view.' : '✓ Completed.';
   }
 }
 
@@ -367,7 +387,12 @@ function TaskCardBody({
   const viewerIsNotOwner =
     viewerSeat !== undefined && owner !== undefined && viewerSeat !== owner.trim().toLowerCase();
   const fit = task.fit;
-  const fitTool = fit?.status === 'ready' && task.actionKind !== undefined ? ACTION_KIND_LABELS[task.actionKind] : undefined;
+  const fitTool =
+    fit?.status === 'ready' && task.actionKind !== undefined
+      ? task.actionKind === 'mcp_tool'
+        ? mcpTaskLabel(task)
+        : ACTION_KIND_LABELS[task.actionKind]
+      : undefined;
   const fitUnavailable = fit?.status === 'error';
 
   const stepIndex =
@@ -380,7 +405,9 @@ function TaskCardBody({
   return (
     <Card id={id}>
       <div className="phone-item-head">
-        <p className="phone-item-kind">Task</p>
+        <p className="phone-item-kind">
+          {task.actionKind === 'mcp_tool' ? `Task · ${mcpTaskLabel(task)}` : 'Task'}
+        </p>
         <TimeLabel at={updatedAtMs(task)} />
       </div>
       {task.actionKind !== undefined && (
@@ -492,27 +519,52 @@ function TaskCardBody({
       ) : null}
 
       {(task.status === 'DRAFT_READY' || task.status === 'FAILED') && draft !== undefined ? (
-        <>
-          <label className="draft-field">
-            <span>To</span>
-            <input
-              className="draft-target"
-              type="text"
-              value={target}
-              onChange={(event) => setTarget(event.target.value)}
-            />
-          </label>
-          <p className="task-meta">Subject: {draft.subject}</p>
-          <label className="draft-field">
-            <span>Draft body</span>
-            <textarea
-              className="draft-body"
-              rows={viewer !== undefined ? 4 : 6}
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-            />
-          </label>
-        </>
+        task.actionKind === 'mcp_tool' ? (
+          <>
+            <label className="draft-field">
+              <span>Tool</span>
+              <input
+                className="draft-target"
+                type="text"
+                readOnly
+                value={target}
+              />
+            </label>
+            <p className="task-meta">Summary: {draft.subject}</p>
+            <label className="draft-field">
+              <span>Arguments (JSON)</span>
+              <textarea
+                className="draft-body"
+                style={{ fontFamily: 'var(--font-mono)' }}
+                rows={viewer !== undefined ? 5 : 7}
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+              />
+            </label>
+          </>
+        ) : (
+          <>
+            <label className="draft-field">
+              <span>To</span>
+              <input
+                className="draft-target"
+                type="text"
+                value={target}
+                onChange={(event) => setTarget(event.target.value)}
+              />
+            </label>
+            <p className="task-meta">Subject: {draft.subject}</p>
+            <label className="draft-field">
+              <span>Draft body</span>
+              <textarea
+                className="draft-body"
+                rows={viewer !== undefined ? 4 : 6}
+                value={body}
+                onChange={(event) => setBody(event.target.value)}
+              />
+            </label>
+          </>
+        )
       ) : null}
 
       {task.status === 'DRAFT_READY' && draft !== undefined ? (
@@ -558,8 +610,8 @@ function TaskCardBody({
           <p className="task-meta" style={{ width: '100%', margin: '0 0 6px', fontWeight: 500 }}>
             {completedPlatformSummary(task)}
           </p>
-          {task.artifactUrl === undefined ? null : (
-            <a className="artifact-link" href={resolveArtifactUrl(task.artifactUrl, task.actionKind, scenario.toolUrls, meetingId)} target="_blank" rel="noreferrer">
+          {!hasArtifactLink(task) ? null : (
+            <a className="artifact-link" href={resolveArtifactUrl(task.artifactUrl!, task.actionKind, scenario.toolUrls, meetingId)} target="_blank" rel="noreferrer">
               {artifactLinkText(task)}
             </a>
           )}

@@ -2,7 +2,7 @@
 import './env';
 import { calendarFromEnv, logMissingActionConfig } from './action';
 import { createApp } from './app';
-import { createAuthFromEnv, warnDeprecatedHostSettings } from './auth/module';
+import { createAuthFromEnv, resolveAuthMode, warnDeprecatedHostSettings } from './auth/module';
 import { loadScenario } from './core/loadScenario';
 import { createMeetingPersistenceFromEnv } from './persist/persistence';
 import { Pool } from 'pg';
@@ -11,12 +11,16 @@ import { createPostgresMeetingStore, type MeetingStore } from './meeting/registr
 import type { MeetingPersistence } from './persist/persistence';
 import { proxyRateLimitWarning } from './http/proxyWarning';
 import { assertLlmEnv } from './services/llm';
-import { logMissingSecretKey } from './workspace/secrets';
+import { ensureLocalSecretKey, logMissingSecretKey } from './workspace/secrets';
 import { createPostgresWorkspaceToolStore, type WorkspaceToolStore } from './workspace/tools';
 import { createPostgresAccountDataDeletion } from './account/deleteAccountData';
 import { createPostgresWorkspaceDataDeletion } from './workspace/deleteWorkspaceData';
 import { createPostgresTaskCalendarEventStore } from './meeting/taskCalendarEvents';
 
+const authMode = resolveAuthMode(process.env);
+if (authMode === 'local') {
+  ensureLocalSecretKey();
+}
 logMissingActionConfig();
 logMissingSecretKey();
 assertLlmEnv();
@@ -67,10 +71,9 @@ if (postgresUrl !== undefined && postgresUrl !== '') {
     return result.rows[0]?.id;
   };
 }
-const authEnabled = process.env.KAKI_AUTH === '1';
 const proxyWarning = proxyRateLimitWarning(process.env);
 if (proxyWarning !== undefined) console.warn(`kaki server: ${proxyWarning}`);
-const auth = authEnabled ? await createAuthFromEnv() : undefined;
+const auth = authMode === 'off' ? undefined : await createAuthFromEnv();
 const accountDeletion =
   auth !== undefined &&
   meetings !== undefined &&
@@ -121,9 +124,7 @@ try {
 }
 
 console.log(
-  `kaki server listening on http://localhost:${port} (scenario: ${scenario.id}, auth: ${
-    authEnabled ? 'on' : 'off'
-  })`,
+  `kaki server listening on http://localhost:${port} (scenario: ${scenario.id}, auth: ${authMode})`,
 );
 
 let stopping = false;

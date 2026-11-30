@@ -133,6 +133,8 @@ export interface MeetingMinutes {
   minutes: string | null;
   todos: ArchivedTodo[];
   canEdit: boolean;
+  /** Whether the viewer may publish these minutes to a connected workspace wiki. */
+  canPublish?: boolean;
   /** Whether this workspace has a wiki the minutes can be published to. */
   wikiConnected: boolean;
   /** The server's record of this meeting's publish attempt; null when none was drafted. */
@@ -809,6 +811,7 @@ export async function getMeetingMinutes(
   if (body === null || typeof body.id !== 'string' || typeof body.title !== 'string') {
     throw new ProductApiError('Could not load these minutes. The server sent no meeting.', 502);
   }
+  const canEdit = body.canEdit === true;
   return {
     id: body.id,
     title: body.title,
@@ -820,7 +823,8 @@ export async function getMeetingMinutes(
           return todo === undefined ? [] : [todo];
         })
       : [],
-    canEdit: body.canEdit === true,
+    canEdit,
+    canPublish: typeof body.canPublish === 'boolean' ? body.canPublish : canEdit,
     wikiConnected: body.wikiConnected === true,
     publish: minutesPublishFrom(body.publish),
   };

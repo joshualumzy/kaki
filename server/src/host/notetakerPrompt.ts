@@ -257,6 +257,7 @@ export function systemPrompt(scenario: Scenario, lines: TranscriptLine[] = []): 
     '- email: a message to a specific person or organisation outside the team ONLY (for example a vendor, partner, client, supplier or building manager — never use email for "to the team" or "so everyone\'s on the same page"; use mattermost_post for internal team updates)',
     '- wiki_page: a longer written document or reference page on the team wiki (meeting notes, decision logs, specs, checklists, or runbooks)',
     '- calendar_event: schedule a follow-up meeting, review session, workshop or reminder at a specific date and time',
+    '- mcp_tool: an action in another connected workspace tool (such as Linear, Notion, Jira, GitHub or Slack) when none of the five built-in kinds above applies',
     '',
     'Reply shape:',
     '{"agendaIndex": number, "newQuestions": [{"text": string, "forRole": role id}],',

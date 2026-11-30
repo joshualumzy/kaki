@@ -305,6 +305,29 @@ describe('auth', () => {
     if (runner.ok) sockets.push({ ws: runner.ws });
   });
 
+  it('refuses the lifecycle feed to a signed-in person who owns no seat in that meeting', async () => {
+    const { meeting, owner } = await openMeeting();
+    const stranger = await signInGoogle(store, 'Mallory');
+
+    const strangerLifecycle = await connect(port, meeting.id, 'audience=lifecycle', {
+      cookie: stranger.cookie,
+    });
+    expect(strangerLifecycle.ok).toBe(false);
+    if (!strangerLifecycle.ok) expect(strangerLifecycle.status).toBe(401);
+
+    // The host and a seated guest of the same meeting are still admitted.
+    const hostLifecycle = await connect(port, meeting.id, 'audience=lifecycle', {
+      cookie: owner.cookie,
+    });
+    expect(hostLifecycle.ok).toBe(true);
+    if (hostLifecycle.ok) sockets.push({ ws: hostLifecycle.ws });
+
+    const seat = await joinGuest(meeting, 'Ada');
+    const guestLifecycle = await connect(port, meeting.id, 'audience=lifecycle', { cookie: seat });
+    expect(guestLifecycle.ok).toBe(true);
+    if (guestLifecycle.ok) sockets.push({ ws: guestLifecycle.ws });
+  });
+
   it('lets the runner drive the screen but never take a human seat', async () => {
     const { meeting } = await openMeeting();
     await joinGuest(meeting, 'Ada');

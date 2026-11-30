@@ -12,6 +12,7 @@ import {
 import { SAMPLE_WORKSPACE } from '../../workspace/sample';
 import { CalendarUnreachableError } from '../../meeting/calendarEvent';
 import type { MeetingInstance } from '../../meeting/instance';
+import { decodeMcpSecret, encodeMcpSecret, redactMcpUrl } from '../../mcp/config';
 import { SAMPLE_WORKSPACE_ID } from '../../workspace/constants';
 import { connectorFor, ConnectorError } from '../../workspace/connector';
 import { decryptSecret, parseSecretKey, SecretKeyError } from '../../workspace/secrets';
@@ -51,10 +52,16 @@ function toolStatuses(records: WorkspaceToolRecord[]) {
       kind,
       connected: record !== undefined,
       hasSecret: false,
-      settings: record?.settings ?? {},
+      settings: record === undefined ? {} : redactedToolSettings(kind, record.settings),
       lastOkAt: record?.lastOkAt ?? null,
     };
   });
+}
+
+/** An MCP URL with credentials in its query string is secret material: reply with the redacted display URL. */
+function redactedToolSettings(kind: WorkspaceToolKind, settings: Record<string, unknown>) {
+  if (kind !== 'mcp' || typeof settings.url !== 'string' || settings.url === '') return settings;
+  return { ...settings, url: redactMcpUrl(settings.url) };
 }
 
 /** Send the one clear answer for a server key that is missing, invalid or has changed. */
@@ -116,6 +123,13 @@ function savedSecretApplies(
         settingText(next, 'caldavUrl') === settingText(saved, 'caldavUrl') &&
         settingText(next, 'user') === settingText(saved, 'user')
       );
+    case 'mcp': {
+      // A URL with query credentials is stored redacted in settings, so the submitted full URL
+      // matches when its redacted form equals the saved display URL; plain URLs match directly.
+      const nextUrl = settingText(next, 'url');
+      const savedUrl = settingText(saved, 'url');
+      return nextUrl === savedUrl || redactMcpUrl(nextUrl) === savedUrl;
+    }
     default:
       return settingText(next, 'url') === settingText(saved, 'url');
   }
@@ -176,6 +190,45 @@ async function testTool(
   return { ok: true, message: result.detail };
 }
 
+/** True when a submitted MCP URL is the redacted display form (`origin+path?…`) the API hands out. */
+function isRedactedMcpUrl(url: string): boolean {
+  try {
+    return decodeURIComponent(new URL(url).search) === '?…';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The settings form is filled from the API's redacted display URL, so re-saving it sends `?…`
+ * back. Swap in the full URL from the saved encrypted secret, so a re-save never overwrites the
+ * real address with its redacted form.
+ */
+async function restoreRedactedMcpUrl(
+  store: WorkspaceToolStore,
+  workspaceId: string,
+  settings: Record<string, unknown>,
+  env: NodeJS.ProcessEnv,
+): Promise<{ settings: Record<string, unknown> } | { error: string; status: number }> {
+  const url = typeof settings.url === 'string' ? settings.url : '';
+  if (!isRedactedMcpUrl(url)) return { settings };
+  const again = { error: 'Enter the full server address again.', status: 400 };
+  const saved = await store.get(workspaceId, 'mcp');
+  const savedUrl = typeof saved?.settings.url === 'string' ? saved.settings.url : '';
+  if (saved === undefined || redactMcpUrl(url) !== redactMcpUrl(savedUrl)) return again;
+  let fullUrl: string | undefined;
+  try {
+    fullUrl = decodeMcpSecret(decryptSecret(saved, parseSecretKey(env.KAKI_SECRET_KEY))).url;
+  } catch (error) {
+    if (error instanceof SecretKeyError) {
+      return { error: error.message, status: error.problem === 'wrong-key' ? 409 : 503 };
+    }
+    throw error;
+  }
+  if (fullUrl === undefined) return again;
+  return { settings: { ...settings, url: fullUrl } };
+}
+
 /** Resolve the settings and token a test should use, falling back to the saved token. */
 async function readToolTest(
   store: WorkspaceToolStore,
@@ -188,13 +241,20 @@ async function readToolTest(
   const connector = connectorFor(kind);
   const normalized = connector.normalizeSettings(body.settings);
   if (!normalized.ok) return { error: normalized.error, status: 400 };
+  if (kind === 'mcp') {
+    const restored = await restoreRedactedMcpUrl(store, workspaceId, normalized.settings, env);
+    if ('error' in restored) return restored;
+    normalized.settings = restored.settings;
+  }
 
   let token = typeof body.token === 'string' ? body.token : undefined;
   if (token === undefined) {
     const saved = await store.get(workspaceId, kind);
     if (saved !== undefined && savedSecretApplies(kind, normalized.settings, saved.settings)) {
       try {
-        token = decryptSecret(saved, parseSecretKey(env.KAKI_SECRET_KEY));
+        const savedSecret = decryptSecret(saved, parseSecretKey(env.KAKI_SECRET_KEY));
+        // An MCP secret may be a JSON `{url, token}` blob; only the token takes part in the test.
+        token = kind === 'mcp' ? (decodeMcpSecret(savedSecret).token ?? '') : savedSecret;
       } catch (error) {
         if (error instanceof SecretKeyError) {
           return { error: error.message, status: error.problem === 'wrong-key' ? 409 : 503 };
@@ -214,6 +274,21 @@ async function readToolTest(
     return { error: 'This tool needs a token.', status: 400 };
   }
   return { settings: normalized.settings, token };
+}
+
+/**
+ * What to store for a workspace MCP connection. A URL whose credentials ride in its query string
+ * is secret material: the full URL joins the Bearer token inside the encrypted secret, and
+ * plaintext settings keep only the redacted display URL. Every other URL stores as before.
+ */
+function mcpStoredValues(
+  settings: Record<string, unknown>,
+  token: string,
+): { settings: Record<string, unknown>; secret: string } {
+  const url = typeof settings.url === 'string' ? settings.url : '';
+  const encoded = encodeMcpSecret(url, token);
+  if (encoded === undefined) return { settings, secret: token };
+  return { settings: { ...settings, url: redactMcpUrl(url) }, secret: encoded };
 }
 
 /** Serves the signed-in workspace API: list, create, read and rename. */
@@ -485,10 +560,11 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
       sendJson(response, 500, { error: 'Meeting storage is unavailable.' });
       return;
     }
-    // The sample workspace is built in and read-only: it has no members, but a person may list
-    // their own real meetings there and read their minutes. They may not edit its to-dos or publish.
+    // The sample workspace is built in and has no members: a person may list their own ended
+    // meetings there, read their minutes, and tick their own to-dos, while wiki publishing stays off.
     const isSample = historyWorkspaceId === SAMPLE_WORKSPACE_ID;
-    if (isSample && (method !== 'GET' || todoId !== undefined || isPublishing)) {
+    const isTodoToggle = method === 'POST' && todoId !== undefined;
+    if (isSample && ((method !== 'GET' && !isTodoToggle) || isPublishing)) {
       sendJson(response, 403, { error: "The sample workspace's meetings are read-only" });
       return;
     }
@@ -535,10 +611,12 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
       sendJson(response, 409, { error: 'This meeting has not ended yet.' });
       return;
     }
-    const canEdit = !isSample && (meeting.ownerUserId === userId || membership === 'admin');
+    const canEdit = meeting.ownerUserId === userId || membership === 'admin';
+    const canPublish = !isSample && canEdit;
 
     if (method === 'GET' && todoId === undefined && path.endsWith('/minutes')) {
       const wikiConnected =
+        !isSample &&
         context.workspaceTools !== undefined &&
         (await context.workspaceTools.get(historyWorkspaceId, 'wiki')) !== undefined;
       sendJson(response, 200, {
@@ -548,6 +626,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         minutes: meeting.minutes?.minutes ?? null,
         todos: meeting.minutes?.todos ?? [],
         canEdit,
+        canPublish,
         wikiConnected,
         publish: meeting.minutesPublish ?? null,
       });
@@ -559,7 +638,11 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         sendJson(response, 404, { error: 'Not found' });
         return;
       }
-      if (!canEdit) {
+      if (isSample) {
+        sendJson(response, 403, { error: "The sample workspace's meetings are read-only" });
+        return;
+      }
+      if (!canPublish) {
         sendJson(response, 403, {
           error: 'Only the meeting owner or a workspace admin can publish the minutes.',
         });
@@ -833,9 +916,12 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
           sendJson(response, 400, { error: result.message });
           return;
         }
+        const stored = kind === 'mcp' ? mcpStoredValues(test.settings, test.token) : undefined;
+        const savedSettings = stored?.settings ?? test.settings;
+        const savedSecret = stored?.secret ?? test.token;
         let encrypted: ReturnType<typeof encryptToolToken>;
         try {
-          encrypted = encryptToolToken(test.token, process.env);
+          encrypted = encryptToolToken(savedSecret, process.env);
         } catch (error) {
           if (error instanceof SecretKeyError) {
             sendSecretProblem(response, error);
@@ -847,7 +933,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         await toolStore.save({
           workspaceId: toolWorkspaceId,
           kind,
-          settings: test.settings,
+          settings: savedSettings,
           ...encrypted,
           connectedBy: userId,
           connectedAt: now,
@@ -878,8 +964,8 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         sendJson(response, 200, {
           kind,
           connected: true,
-          hasSecret: test.token.trim() !== '',
-          settings: test.settings,
+          hasSecret: savedSecret.trim() !== '',
+          settings: savedSettings,
           lastOkAt: now,
         });
       };
@@ -1046,6 +1132,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         wiki: builtIn?.wiki !== undefined,
         email: builtIn?.email !== undefined,
         calendar: builtIn?.calendar !== undefined,
+        mcp: builtIn?.mcp !== undefined,
       };
       sendJson(response, 200, {
         id: SAMPLE_WORKSPACE.id,

@@ -220,6 +220,7 @@ describe('Tell Kaki API', () => {
 
     vi.stubEnv('SOCLAAS_LLM_API_KEY', '');
     vi.stubEnv('FEIFEI_DEEPSEEK_API_KEY', '');
+    vi.stubEnv('OPENAI_API_KEY', '');
     const missing = await buildApp();
     const missingUser = await signInAs(missing.store, 'Ben');
     const response = await request(missing.base, '/api/tell-kaki', {

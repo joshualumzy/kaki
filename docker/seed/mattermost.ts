@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Env } from './env';
-import { COMPOSE_FILE } from './env';
+import { COMPOSE_ARGS } from './env';
 import { jsonBody, jsonRequest, jsonResponse, request, waitFor } from './http';
 import type { MattermostPostSeed, MattermostSeed, MattermostUserSeed } from './scenario';
 
@@ -396,8 +396,7 @@ async function syncDemoPasswords(env: Env, token?: string): Promise<void> {
       'docker',
       [
         'compose',
-        '-f',
-        COMPOSE_FILE,
+        ...COMPOSE_ARGS,
         'exec',
         '-T',
         'postgres',

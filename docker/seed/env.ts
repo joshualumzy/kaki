@@ -5,8 +5,12 @@ import { fileURLToPath } from 'node:url';
 /** The repository root, resolved from this file's location in docker/seed. */
 export const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DOCKER_DIR = path.join(REPO_ROOT, 'docker');
-/** The stack compose file, used when a seeder needs to run a command in a service container. */
+/** The base stack compose file, used when a seeder needs to run a command in a service container. */
 export const COMPOSE_FILE = path.join(DOCKER_DIR, 'docker-compose.yml');
+/** The demo overlay that carries the Nanyang Kopi containers the seeders exec into. */
+export const DEMO_COMPOSE_FILE = path.join(DOCKER_DIR, 'docker-compose.demo.yml');
+/** The `docker compose` file arguments for the full demo stack, base file first. */
+export const COMPOSE_ARGS = ['-f', COMPOSE_FILE, '-f', DEMO_COMPOSE_FILE];
 const ENV_FILE = path.join(DOCKER_DIR, '.env');
 
 export const RAW_DEFAULTS = {
