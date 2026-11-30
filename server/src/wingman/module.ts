@@ -16,12 +16,14 @@ import {
 import { Pool } from 'pg';
 import { CommandError } from '../core/hub';
 import type { KakiContext, KakiModule } from '../core/modules';
+import { defaultMcpRuntime, type McpRuntime } from '../mcp';
 import { llmFromEnv, type LlmClient } from '../services/llm';
 import { SAMPLE_WORKSPACE_ID } from '../workspace/constants';
 import { meetingDay } from './knowledge/dates';
 import { gatewayConfigFromEnv, missingGatewayEnv } from './knowledge/gateway';
 import { indexMeetingRecord } from './knowledge/indexer';
 import { createCompanySearchFromEnv } from './knowledge/search';
+import { createMcpCompanySearch } from './mcpSearch';
 import {
   ASK_SCHEMA,
   ASKED_SCHEMA,
@@ -75,6 +77,8 @@ interface WingmanModuleOptions {
   llm?: LlmClient;
   /** A prepared workspace search, used by tests and the check script. */
   search?: SearchCompanyData;
+  /** The shared MCP runtime; tests inject a fake or an in-process server. */
+  mcp?: McpRuntime;
   env?: NodeJS.ProcessEnv;
   /** Clock used for the record rate limit; tests fix it. */
   now?: () => number;
@@ -198,25 +202,43 @@ export function createWingmanModule(options: WingmanModuleOptions = {}): KakiMod
       const recordRateLimitMs = options.recordRateLimitMs ?? DEFAULT_RECORD_RATE_LIMIT_MS;
       const askedCheckDelayMs = options.askedCheckDelayMs ?? DEFAULT_ASKED_CHECK_DELAY_MS;
 
+      const llm = options.llm ?? llmFromEnv(env);
+      if (llm === undefined) {
+        console.warn('kaki wingman: no LLM configured; questions use workspace search only and no proactive notes fire');
+      }
+
       let search = options.search;
       let pool: Pool | undefined;
+      let postgresSearch: SearchCompanyData | undefined;
       const gateway = gatewayConfigFromEnv(env);
       if (search === undefined) {
-        const missing = missingSearchEnv(env);
-        if (gateway === undefined || missing.length > 0) {
-          console.log(`kaki wingman: workspace search disabled (missing ${[...new Set(missing)].join(', ')})`);
-        } else {
+        if (gateway !== undefined && env.POSTGRES_URL) {
           pool = new Pool({ connectionString: env.POSTGRES_URL });
           // An idle connection dying (database restart) must not crash the server.
           pool.on('error', (error) => console.error('kaki wingman: workspace search database error', error));
           // Bound to this meeting's workspace: no query can read another workspace.
-          search = createCompanySearchFromEnv(env, pool, workspaceId);
+          postgresSearch = createCompanySearchFromEnv(env, pool, workspaceId);
+        } else {
+          const missing = missingSearchEnv(env);
+          console.log(
+            `kaki wingman: Postgres workspace search disabled (missing ${[...new Set(missing)].join(', ')})`,
+          );
         }
-      }
 
-      const llm = options.llm ?? llmFromEnv(env);
-      if (llm === undefined) {
-        console.warn('kaki wingman: no LLM configured; questions use workspace search only and no proactive notes fire');
+        const mcpRuntime = options.mcp ?? defaultMcpRuntime;
+        const canSearchMcp = options.mcp !== undefined || ctx.tools !== undefined;
+        if (postgresSearch !== undefined || canSearchMcp) {
+          search = createMcpCompanySearch({
+            mcp: mcpRuntime,
+            workspaceId,
+            ...(ctx.tools === undefined ? {} : { tools: ctx.tools }),
+            ...(postgresSearch === undefined ? {} : { postgres: postgresSearch }),
+            ...(llm === undefined ? {} : { llm }),
+            now,
+          });
+        } else {
+          console.log('kaki wingman: workspace search disabled (no Postgres or MCP configured)');
+        }
       }
 
       let stopped = false;

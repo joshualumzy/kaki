@@ -18,7 +18,13 @@ const tempDirs: string[] = [];
 
 afterEach(() => {
   for (const dir of tempDirs.splice(0)) {
-    execFileSync('/usr/bin/trash', [dir]);
+    try {
+      // Move the temp dir to the Trash. Some macOS sandboxes deny Trash access to temp dirs;
+      // leaving one under the OS temp directory must not turn a passing test into a failure.
+      execFileSync('/usr/bin/trash', [dir], { stdio: 'ignore' });
+    } catch {
+      // No rm fallback: the OS clears its own temp directory.
+    }
   }
 });
 

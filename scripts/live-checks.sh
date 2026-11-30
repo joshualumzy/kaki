@@ -106,6 +106,21 @@ kaki_api_port() { # env-file
   printf '%s' "$port"
 }
 
+# Whether this run includes the optional Nanyang Kopi demo tools. Only KAKI_DEMO_STACK=1 turns them on.
+demo_stack_enabled() {
+  [ "${KAKI_DEMO_STACK:-0}" = 1 ]
+}
+
+# The npm script that starts the Docker stack for this run: slim by default, full demo when enabled.
+stack_up_script() {
+  if demo_stack_enabled; then printf 'demo:stack:up'; else printf 'stack:up'; fi
+}
+
+# The npm script that stops the Docker stack for this run: slim by default, full demo when enabled.
+stack_down_script() {
+  if demo_stack_enabled; then printf 'demo:stack:down'; else printf 'stack:down'; fi
+}
+
 # Export the integration settings the seed generates in docker/.env, unless the shell or the user's
 # .env already set them (their values win). The names it exported are appended to WIRED_KEYS.
 WIRED_KEYS=()

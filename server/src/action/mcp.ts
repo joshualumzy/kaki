@@ -49,20 +49,9 @@ function parseSlashTarget(raw: string | undefined): McpTarget | undefined {
   return { server, tool };
 }
 
-function resolveMcpTarget(task: Task, preferDraftTarget = false): McpTarget | undefined {
-  if (preferDraftTarget) {
-    const fromDraft = parseSlashTarget(task.draft?.target);
-    if (fromDraft !== undefined) {
-      return {
-        ...fromDraft,
-        ...(task.mcpTarget?.label !== undefined
-          ? { label: task.mcpTarget.label }
-          : task.fit?.mcpLabel !== undefined
-            ? { label: task.fit.mcpLabel }
-            : {}),
-      };
-    }
-  }
+// The server-owned target is authoritative: the draft's `target` is display text a person could
+// edit, and approval must never redirect an action to a different server or tool.
+function resolveMcpTarget(task: Task): McpTarget | undefined {
   if (task.mcpTarget !== undefined) {
     return { ...task.mcpTarget };
   }
@@ -277,7 +266,7 @@ export function createMcpActionModule({
         throw new ActionError('The tool arguments must be valid JSON.');
       }
 
-      const target = resolveMcpTarget(task, true);
+      const target = resolveMcpTarget(task);
       if (target === undefined) {
         throw new ActionError('No MCP tool is selected for this task.');
       }

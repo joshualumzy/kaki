@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Env } from './env';
-import { COMPOSE_FILE } from './env';
+import { COMPOSE_ARGS } from './env';
 import { basicAuth, jsonBody, jsonRequest, request, waitFor } from './http';
 import type { GiteaIssueSeed, GiteaSeed } from './scenario';
 
@@ -54,8 +54,7 @@ function createUser(env: Env, username: string, email: string, admin = false): v
       'docker',
       [
         'compose',
-        '-f',
-        COMPOSE_FILE,
+        ...COMPOSE_ARGS,
         'exec',
         '-T',
         '--user',
@@ -95,8 +94,7 @@ function setUserPassword(username: string, password: string): void {
       'docker',
       [
         'compose',
-        '-f',
-        COMPOSE_FILE,
+        ...COMPOSE_ARGS,
         'exec',
         '-T',
         '--user',

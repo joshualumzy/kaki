@@ -16,10 +16,19 @@ import { roleAudience } from '../../src/core/audience';
 import type { Hub } from '../../src/core/hub';
 import type { TaskStore } from '../../src/meeting/tasks';
 import type { MeetingSession } from '../../src/meeting/session';
+import type { McpRuntime } from '../../src/mcp';
 import type { SavedMeetingDetails } from '../../src/persist/state';
 import { createFakeLlm, type ChatMessage } from '../../src/services/llm';
 import { createWingmanModules } from '../../src/wingman';
+import { isoDay } from '../../src/wingman/knowledge/dates';
 import { createWingmanModule } from '../../src/wingman/module';
+import type { WorkspaceTools } from '../../src/workspace/tools';
+import {
+  countingMcpRuntime,
+  createInProcessMcpRuntime,
+  type TestMcpCall,
+  type TestMcpTool,
+} from '../fixtures/companyMcp';
 import { waitFor } from '../helpers';
 
 const scenario: Scenario = {
@@ -153,6 +162,8 @@ function start(
     hub: FakeHub;
     llm?: ReturnType<typeof createFakeLlm>;
     search?: SearchCompanyData;
+    mcp?: McpRuntime;
+    tools?: () => Promise<WorkspaceTools>;
     holders?: Array<{ name: string; seat: Role; displayName?: string }>;
     tasks?: Task[];
     now?: () => number;
@@ -175,6 +186,7 @@ function start(
     env: {},
     ...(options.llm === undefined ? {} : { llm: options.llm }),
     ...(options.search === undefined ? {} : { search: options.search }),
+    ...(options.mcp === undefined ? {} : { mcp: options.mcp }),
     askedCheckDelayMs: 0,
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.recordRateLimitMs === undefined ? {} : { recordRateLimitMs: options.recordRateLimitMs }),
@@ -185,6 +197,7 @@ function start(
     workspaceId: () => 'workspace-1',
     hub: options.hub.hub,
     tasks: taskStore,
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
     activeScenario: () => options.scenario ?? scenario,
     meetingDetails: () => meetingDetails(holders, options.sealed),
     ...(options.meetingKind !== 'real'
@@ -325,6 +338,113 @@ describe('wingman module', () => {
       expect(search).toHaveBeenCalledWith('What is the delivery window?', 'chef');
       expect(note?.payload.facts).toEqual([factA]);
       expect(note?.payload.sources).toEqual(['Wiki: Delivery (2026-11-01)']);
+    } finally {
+      stop();
+    }
+  });
+
+  it('answers a member from a read-only MCP tool in a real meeting', async () => {
+    const calls: TestMcpCall[] = [];
+    const tools: TestMcpTool[] = [
+      {
+        name: 'search_pages',
+        description: 'Search company wiki pages by keyword.',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+        },
+        readOnly: true,
+        result: 'Delivery window: 10:00 to 16:00.',
+      },
+      {
+        name: 'create_page',
+        description: 'Create a wiki page.',
+        inputSchema: {
+          type: 'object',
+          properties: { title: { type: 'string' } },
+          required: ['title'],
+        },
+        readOnly: false,
+        result: 'Created the page.',
+      },
+    ];
+    const { runtime, counts } = countingMcpRuntime(createInProcessMcpRuntime(tools, calls));
+    const fake = fakeHub();
+    const llm = createFakeLlm(() => JSON.stringify({ parts: [] }));
+    const stop = start({
+      hub: fake,
+      llm,
+      mcp: runtime,
+      tools: async () => ({
+        readOnly: false,
+        mcp: { name: 'company', url: 'https://mcp.example.test/mcp' },
+      }),
+      meetingKind: 'real',
+      seatIsGuest: () => false,
+    });
+    try {
+      fake.emit(transcriptLine('What is the delivery window?'));
+      await fake.runCommand(
+        { type: 'ASK_WINGMAN', question: 'What is the delivery window?' },
+        roleAudience('chef'),
+      );
+
+      const note = wingmanNotes(fake.published).find((event) => event.payload.kind === 'answer');
+      expect(
+        note?.payload.facts?.some(
+          (fact) => fact.source === 'mcp:company/search_pages' && fact.text.includes('10:00'),
+        ),
+      ).toBe(true);
+      expect(calls.map((call) => call.name)).toEqual(['search_pages']);
+      expect(counts.list).toBeGreaterThan(0);
+      expect(counts.call).toBe(1);
+    } finally {
+      stop();
+    }
+  });
+
+  it('never lets a guest in a real meeting discover or call workspace MCP tools', async () => {
+    const calls: TestMcpCall[] = [];
+    const tools: TestMcpTool[] = [
+      {
+        name: 'search_pages',
+        description: 'Search company wiki pages by keyword.',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+        },
+        readOnly: true,
+        result: 'Delivery window: 10:00 to 16:00.',
+      },
+    ];
+    const { runtime, counts } = countingMcpRuntime(createInProcessMcpRuntime(tools, calls));
+    const fake = fakeHub();
+    const llm = createFakeLlm(() => JSON.stringify({ parts: [] }));
+    const stop = start({
+      hub: fake,
+      llm,
+      mcp: runtime,
+      tools: async () => ({
+        readOnly: false,
+        mcp: { name: 'company', url: 'https://mcp.example.test/mcp' },
+      }),
+      meetingKind: 'real',
+      seatIsGuest: () => true,
+    });
+    try {
+      fake.emit(transcriptLine('What is the delivery window?'));
+      await fake.runCommand(
+        { type: 'ASK_WINGMAN', question: 'What is the delivery window?' },
+        roleAudience('chef'),
+      );
+
+      const note = wingmanNotes(fake.published).find((event) => event.payload.kind === 'answer');
+      expect(note?.payload.facts).toBeUndefined();
+      expect(counts.list).toBe(0);
+      expect(counts.call).toBe(0);
+      expect(calls).toHaveLength(0);
     } finally {
       stop();
     }
@@ -1843,6 +1963,97 @@ describe('wingman real-meeting pace cues', () => {
             event.payload.title.startsWith('Catch-up') || event.payload.title === 'Your next item',
         ),
       ).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+});
+
+describe('wingman MCP workspace search', () => {
+  it('answers a member from a real in-process MCP tool and gives a guest no discovery or call', async () => {
+    const calls: TestMcpCall[] = [];
+    const tools: TestMcpTool[] = [
+      {
+        name: 'search_docs',
+        description: 'Search company documents by keyword.',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+        },
+        readOnly: true,
+        result: 'Delivery window is 10:00 to 16:00.',
+      },
+      {
+        name: 'create_doc',
+        description: 'Create a company document.',
+        inputSchema: {
+          type: 'object',
+          properties: { title: { type: 'string' }, body: { type: 'string' } },
+          required: ['title', 'body'],
+        },
+        readOnly: false,
+        result: 'A write tool must never run from Wingman.',
+      },
+    ];
+    const counted = countingMcpRuntime(createInProcessMcpRuntime(tools, calls));
+    const now = Date.parse('2026-11-30T02:00:00.000Z');
+    const today = isoDay(new Date(now));
+    const workspaceTools: WorkspaceTools = {
+      readOnly: false,
+      mcp: { name: 'kb', url: 'https://mcp.kaki.test/mcp', token: 'test-token' },
+    };
+    const fake = fakeHub();
+    const llm = createFakeLlm(() => JSON.stringify({ parts: [] }));
+    const stop = start({
+      hub: fake,
+      llm,
+      mcp: counted.runtime,
+      tools: async () => workspaceTools,
+      meetingKind: 'real',
+      seatIsGuest: (role) => role === 'cashier',
+      now: () => now,
+    });
+    try {
+      fake.emit(transcriptLine('Delivery comes up tomorrow.', { speaker: 'Ada', role: 'chef' }));
+      await fake.runCommand(
+        { type: 'ASK_WINGMAN', question: 'What is the delivery window?' },
+        roleAudience('chef'),
+      );
+
+      const memberAnswer = wingmanNotes(fake.published)
+        .filter((event) => event.payload.kind === 'answer')
+        .find((event) => event.audience.kind === 'role' && event.audience.role === 'chef');
+      expect(memberAnswer?.payload.facts).toEqual([
+        {
+          text: 'Delivery window is 10:00 to 16:00.',
+          source: 'mcp:kb/search_docs',
+          date: today,
+        },
+      ]);
+      expect(memberAnswer?.payload.sources).toEqual([`mcp:kb/search_docs (${today})`]);
+      expect(calls).toEqual([
+        { name: 'search_docs', args: { query: 'What is the delivery window?' } },
+      ]);
+      expect(counted.counts.call).toBe(1);
+      expect(counted.counts.list).toBeGreaterThan(0);
+
+      const before = { ...counted.counts };
+      await fake.runCommand(
+        { type: 'ASK_WINGMAN', question: 'What is the delivery window?' },
+        roleAudience('cashier'),
+      );
+
+      const guestAnswer = wingmanNotes(fake.published)
+        .filter((event) => event.payload.kind === 'answer')
+        .find((event) => event.audience.kind === 'role' && event.audience.role === 'cashier');
+      expect(guestAnswer?.payload.text).toBe(
+        'Nothing on that in this meeting or your workspace.',
+      );
+      expect(guestAnswer?.payload.facts).toBeUndefined();
+      expect(guestAnswer?.payload.sources).toBeUndefined();
+      expect(counted.counts).toEqual(before);
+      expect(calls).toHaveLength(1);
     } finally {
       stop();
     }

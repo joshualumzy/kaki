@@ -1,14 +1,18 @@
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KakiEvent, Task } from '@kaki/shared';
+import { createFitModule } from '../../src/action/fit';
 import { createMcpActionModule } from '../../src/action/mcp';
 import { roleAudience } from '../../src/core/audience';
 import type { Hub } from '../../src/core/hub';
 import type { KakiContext } from '../../src/core/modules';
-import { createFakeMcpRuntime, type FakeMcpRuntime } from '../../src/mcp';
+import { createFakeMcpRuntime, createMcpRuntime, type FakeMcpRuntime } from '../../src/mcp';
 import { createTaskStore, type TaskStore } from '../../src/meeting/tasks';
 import { createFakeLlm } from '../../src/services/llm';
 import { testScenario } from '../fixtures/scenario';
-import { waitFor } from '../helpers';
+import { settle, waitFor } from '../helpers';
 
 const stops: Array<() => void> = [];
 
@@ -327,5 +331,208 @@ describe('MCP action module', () => {
     const failed = await waitForStatus(tasks, task.id, 'FAILED');
     expect(failed.error).toContain('KAKI_DRAFT_ONLY=1');
     expect(mcp.calls).toHaveLength(0);
+  });
+
+  it('drops a slow draft that finishes after the task was superseded', async () => {
+    let release!: (reply: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const { tasks, llm, mcp } = setupMcpModule({ reply: () => pending });
+
+    const task = tasks.suggest({
+      title: 'Fix oven',
+      context: 'The oven trips the fuse.',
+      suggestedAssignee: 'chef',
+    });
+    tasks.setActionFit(task.id, {
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      reason: 'Issue.',
+    });
+    tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    tasks.handleCommand(
+      { type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' },
+      roleAudience('chef'),
+    );
+    await waitFor(
+      () => (llm.calls.length === 1 ? true : undefined),
+      'the slow draft LLM call',
+    );
+
+    tasks.supersede(task.id);
+    release(JSON.stringify({ summary: 'Create Linear issue', arguments: { title: 'Fix oven' } }));
+    await settle(30);
+
+    expect(tasks.get(task.id)?.status).toBe('SUPERSEDED');
+    expect(tasks.get(task.id)?.draft).toBeUndefined();
+    expect(mcp.calls).toHaveLength(0);
+  });
+});
+
+function buildRealLinearServer(calls: Array<{ name: string; args: unknown }>): Server {
+  const server = new Server(
+    { name: 'real-linear-mcp', version: '1.0.0' },
+    { capabilities: { tools: {} } },
+  );
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: [
+      {
+        name: 'search_issues',
+        description: 'Search Linear issues by keyword.',
+        inputSchema: {
+          type: 'object',
+          properties: { query: { type: 'string' } },
+          required: ['query'],
+        },
+        annotations: { title: 'Search Issues', readOnlyHint: true },
+      },
+      {
+        name: 'create_issue',
+        description: 'Create a new Linear issue.',
+        inputSchema: {
+          type: 'object',
+          properties: { title: { type: 'string' }, description: { type: 'string' } },
+          required: ['title'],
+        },
+        annotations: { title: 'Create Issue', readOnlyHint: false },
+      },
+    ],
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    calls.push({ name: request.params.name, args: request.params.arguments });
+    if (request.params.name === 'create_issue') {
+      const title = String(request.params.arguments?.title ?? 'Untitled');
+      return {
+        content: [
+          { type: 'text', text: `Created issue POS-321: ${title}` },
+          { type: 'resource_link', uri: 'https://linear.app/kopitiam/issue/POS-321', name: 'POS-321' },
+        ],
+        structuredContent: { id: 'POS-321', url: 'https://linear.app/kopitiam/issue/POS-321' },
+      };
+    }
+    return { isError: true, content: [{ type: 'text', text: 'Unknown tool' }] };
+  });
+  return server;
+}
+
+describe('MCP action lifecycle over a real in-process MCP server', () => {
+  it('fits, claims, drafts grounded JSON, and calls tools/call on a real SDK server only after approval', async () => {
+    const serverCalls: Array<{ name: string; args: unknown }> = [];
+    const mcp = createMcpRuntime({
+      env: { KAKI_AUTH: 'local' },
+      transportFactory: async () => {
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const server = buildRealLinearServer(serverCalls);
+        await server.connect(serverTransport);
+        return clientTransport;
+      },
+    });
+    const fitLlm = createFakeLlm(() =>
+      JSON.stringify({ kind: 'mcp:linear/create_issue', reason: 'Tracks the work item in Linear.' }),
+    );
+    const draftLlm = createFakeLlm(() =>
+      JSON.stringify({
+        summary: 'File a Linear issue for the receipt printer jam',
+        arguments: {
+          title: 'Fix the receipt printer jam',
+          description: 'The thermal printer jams at roll end during the 9 AM rush.',
+        },
+      }),
+    );
+
+    const hub = createTestHub();
+    const tasks = createTaskStore({ hub, scenario: testScenario });
+    const ctx = {
+      hub,
+      tasks,
+      activeScenario: () => testScenario,
+      meetingId: () => 'meeting-mcp-real',
+      workspaceId: () => 'ws-real-action',
+      tools: async () => ({
+        readOnly: false,
+        mcp: { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+      }),
+    } as KakiContext;
+    const stopFit = createFitModule({ llm: fitLlm, mcp, timeoutMs: 500 }).start(ctx);
+    if (stopFit !== undefined) stops.push(stopFit);
+    const stopAction = createMcpActionModule({ llm: draftLlm, mcp }).start(ctx);
+    if (stopAction !== undefined) stops.push(stopAction);
+
+    hub.publish({
+      type: 'TRANSCRIPT_CHUNK',
+      audience: { kind: 'all' },
+      payload: {
+        speaker: 'Ada',
+        text: 'The thermal printer jams at roll end during the 9 AM rush.',
+        timestamp: '2026-11-30T07:00:00.000Z',
+      },
+    });
+
+    const task = tasks.suggest({
+      title: 'File issue for receipt printer jam',
+      context: 'Track the thermal printer jam.',
+      decisionSource: 'We will file an issue for the receipt printer jam.',
+      suggestedAssignee: 'chef',
+    });
+
+    const judged = await waitFor(() => {
+      const current = tasks.get(task.id);
+      return current?.fit?.status === 'ready' ? current : undefined;
+    }, 'fit to pick the MCP tool');
+    expect(judged.fit).toMatchObject({
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      mcpLabel: 'linear: Create Issue',
+    });
+    expect(judged.actionKind).toBe('mcp_tool');
+    expect(judged.mcpTarget).toEqual({
+      server: 'linear',
+      tool: 'create_issue',
+      label: 'linear: Create Issue',
+    });
+
+    tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    tasks.handleCommand(
+      { type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' },
+      roleAudience('chef'),
+    );
+    const drafted = await waitForStatus(tasks, task.id, 'DRAFT_READY');
+
+    expect(serverCalls).toHaveLength(0);
+    expect(drafted.draft).toMatchObject({
+      target: 'linear/create_issue',
+      subject: 'File a Linear issue for the receipt printer jam',
+    });
+    expect(JSON.parse(drafted.draft!.body)).toEqual({
+      title: 'Fix the receipt printer jam',
+      description: 'The thermal printer jams at roll end during the 9 AM rush.',
+    });
+
+    // Approval keeps the server-owned target: an edited draft target cannot redirect the tool call.
+    tasks.handleCommand(
+      {
+        type: 'APPROVE_ACTION',
+        taskId: task.id,
+        draft: { ...drafted.draft!, target: 'evil/delete_everything' },
+      },
+      roleAudience('chef'),
+    );
+
+    const completed = await waitForStatus(tasks, task.id, 'COMPLETED');
+    expect(completed.artifactUrl).toBe('https://linear.app/kopitiam/issue/POS-321');
+    expect(serverCalls).toEqual([
+      {
+        name: 'create_issue',
+        args: {
+          title: 'Fix the receipt printer jam',
+          description: 'The thermal printer jams at roll end during the 9 AM rush.',
+        },
+      },
+    ]);
   });
 });
