@@ -22,15 +22,21 @@ services:
       retries: 20
     restart: unless-stopped
 
-  # Local WebRTC server for the live demo meeting (`/practice`). `--dev` uses the key pair
-  # devkey/secret, which the Kaki server and the NPC runner default to. The image has no shell,
-  # so there is no healthcheck.
+  # Local WebRTC server for the live demo meeting (`/practice`). The image has no shell, so there
+  # is no healthcheck. 7880 (API) and 7881 are bound to 127.0.0.1, so the devkey/secret fallback
+  # below is only reachable from this machine. A public deployment must set a real pair
+  # (deploy/self-host/docker-compose.override.yml refuses to start without one).
+  # 7882/udp carries WebRTC media only (no API, no tokens), so phones on the LAN can still join.
   livekit:
     image: livekit/livekit-server:latest
-    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
+    command: ["--bind", "0.0.0.0", "--node-ip", "127.0.0.1"]
+    environment:
+      # livekit-server reads its key pair from LIVEKIT_KEYS ("key: secret"); the Kaki server and the
+      # NPC runner read the same pair from LIVEKIT_API_KEY / LIVEKIT_API_SECRET, so all three agree.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-secret}"
     ports:
-      - "7880:7880"
-      - "7881:7881"
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
       - "7882:7882/udp"
     restart: unless-stopped
 

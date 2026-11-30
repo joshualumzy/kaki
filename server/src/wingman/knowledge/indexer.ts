@@ -368,13 +368,38 @@ interface GiteaIssueResponse {
   updated_at?: string;
 }
 
-/** Read the repository's issues; a sample index keeps only the seeded titles. */
-async function fetchGiteaIssues(settings: GiteaSettings, seededTitles?: Set<string>): Promise<GiteaIssueInput[]> {
-  const issues = await jsonRequest<GiteaIssueResponse[]>(
-    `${settings.url}/api/v1/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}/issues?state=all&type=issues&limit=100`,
-    { headers: { Authorization: `token ${settings.token}` } },
-    'Gitea issues',
-  );
+/** Pages fetched per source before the indexer stops and warns, so one huge repo cannot stall indexing. */
+const MAX_FETCH_PAGES = 50;
+const GITEA_PAGE_SIZE = 100;
+const MATTERMOST_PAGE_SIZE = 200;
+
+/**
+ * Read the repository's issues page by page until a short page; a sample index keeps only the
+ * seeded titles.
+ */
+export async function fetchGiteaIssues(
+  settings: GiteaSettings,
+  seededTitles?: Set<string>,
+): Promise<GiteaIssueInput[]> {
+  const issuesUrl =
+    `${settings.url}/api/v1/repos/${encodeURIComponent(settings.owner)}/${encodeURIComponent(settings.repo)}` +
+    `/issues?state=all&type=issues&limit=${GITEA_PAGE_SIZE}`;
+  const issues: GiteaIssueResponse[] = [];
+  for (let page = 1; ; page++) {
+    if (page > MAX_FETCH_PAGES) {
+      console.warn(
+        `kaki indexer: Gitea issues for ${settings.owner}/${settings.repo} hit the ${MAX_FETCH_PAGES}-page safety cap after ${issues.length} issues; older issues are not indexed`,
+      );
+      break;
+    }
+    const batch = await jsonRequest<GiteaIssueResponse[]>(
+      `${issuesUrl}&page=${page}`,
+      { headers: { Authorization: `token ${settings.token}` } },
+      'Gitea issues',
+    );
+    issues.push(...batch);
+    if (batch.length < GITEA_PAGE_SIZE) break;
+  }
   return issues
     .filter((issue) => seededTitles === undefined || seededTitles.has(issue.title))
     .map((issue) => {
@@ -431,8 +456,9 @@ type MattermostThread = {
 /**
  * Read Mattermost threads. A sample index reads every seeded channel and requires the seed date;
  * a workspace index reads only the channel its connection posts into and dates posts by create_at.
+ * Channel posts are paged until a short page.
  */
-async function fetchMattermostThreads(
+export async function fetchMattermostThreads(
   settings: MattermostSettings,
   seededChannels?: Set<string>,
 ): Promise<MattermostThread[]> {
@@ -462,11 +488,23 @@ async function fetchMattermostThreads(
 
   const threads: MattermostThread[] = [];
   for (const channel of wanted) {
-    const list = await mattermostJson<MattermostPostList>(
-      settings,
-      `/channels/${channel.id}/posts?per_page=200&page=0`,
-    );
-    const posts = Object.values(list.posts).filter((post) => {
+    const posts: MattermostPostInput[] = [];
+    for (let page = 0; ; page++) {
+      if (page + 1 > MAX_FETCH_PAGES) {
+        console.warn(
+          `kaki indexer: Mattermost posts in #${channel.name} hit the ${MAX_FETCH_PAGES}-page safety cap after ${posts.length} posts; older posts are not indexed`,
+        );
+        break;
+      }
+      const list = await mattermostJson<MattermostPostList>(
+        settings,
+        `/channels/${channel.id}/posts?per_page=${MATTERMOST_PAGE_SIZE}&page=${page}`,
+      );
+      const batch = Object.values(list.posts);
+      posts.push(...batch);
+      if (batch.length < MATTERMOST_PAGE_SIZE) break;
+    }
+    const kept = posts.filter((post) => {
       if (post.type || post.message.trim() === '') return false;
       if (seededChannels === undefined) return true;
       return typeof post.props?.sent_at === 'string' && post.props.sent_at.trim() !== '';

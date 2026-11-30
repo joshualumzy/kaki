@@ -182,7 +182,7 @@ See the [Practice meeting guide](docs/practice-meeting.md) for architecture and 
 Local setup requires Node 22+ and Docker Desktop.
 
 ```bash
-cp .env.example .env    # fill in the required LLM and Azure Speech keys
+cp .env.example .env    # set at least one LLM key, plus the Azure Speech keys for live voice
 npm start
 ```
 
@@ -190,23 +190,34 @@ npm start
 
 1. Loads `.env` if present (or falls back to Infisical CLI if logged in, otherwise prints the missing keys and exits).
 2. Installs npm dependencies if `node_modules` is missing.
-3. Starts the seven Docker containers (`docker/docker-compose.yml`), waits for health checks, and seeds the Nanyang Kopi (`kopitiam`) fixture data into PostgreSQL, Wiki.js, Gitea, Mattermost, Mailpit and Radicale (`docker/seed/`).
-4. Generates local Gitea and Mattermost tokens in `docker/.env` and embeds workspace knowledge chunks into `pgvector`.
-5. Starts the Kaki server (`http://localhost:3001`), the Vite web app (`http://localhost:5173`) and the room runner, then runs a preflight check.
+3. Starts the slim Docker stack (`docker/docker-compose.yml`: PostgreSQL with `pgvector`, plus LiveKit with its API ports bound to this machine only).
+4. Starts the Kaki server (`http://localhost:3001`), the Vite web app (`http://localhost:5173`) and the room runner, then runs a preflight check.
 
-Required keys in `.env` are the LLM provider keys (`SOCLAAS_LLM_API_KEY`, `FEIFEI_DEEPSEEK_API_KEY`) and Azure Speech (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`). `KAKI_LLM_MAIN` and `KAKI_LLM_BACKUP` select the primary and fallback OpenAI-compatible providers, each configured with a fast model (for Wingman, host cues, fit checks and AI colleagues) and a smart model (for the notetaker, semantic verifier and draft generation).
+The slim stack does not start, seed or index the Nanyang Kopi demo services. Meetings and `/practice` work right away, and Wingman answers from the live meeting while workspace search runs on Postgres full-text search until records are indexed (bring your own OpenAI-compatible key, or run the demo stack below). The one-key setup fills only `OPENAI_API_KEY`: it serves chat on any OpenAI-compatible endpoint and, on the official `api.openai.com`, embeddings too — a custom `OPENAI_BASE_URL` opts into embeddings explicitly with `KAKI_EMBED_PROVIDER` (see [`.env.example`](.env.example)).
 
-Open `http://localhost:5173` in Chrome (`/practice` works immediately without OAuth). To enable Google sign-in, workspaces and team meetings locally, set `KAKI_AUTH=1`, `KAKI_GOOGLE_CLIENT_ID`, `KAKI_GOOGLE_CLIENT_SECRET`, `KAKI_SECRET_KEY` and `KAKI_SERVICE_TOKEN` as documented in [`.env.example`](.env.example) and [`docs/practice-meeting.md`](docs/practice-meeting.md#sign-in-mode).
+Sign-in defaults to the local owner (`KAKI_AUTH=local`): a single loopback account with zero OAuth setup. Set `KAKI_AUTH=1` for multi-user email/password sign-in (with optional Google OAuth via `KAKI_GOOGLE_CLIENT_ID` / `KAKI_GOOGLE_CLIENT_SECRET` and `KAKI_SECRET_KEY` / `KAKI_SERVICE_TOKEN`), or `KAKI_AUTH=0` to turn sign-in off locally.
+
+The Nanyang Kopi sample workspace is explicit:
 
 ```bash
-npm start                 # Full local stack: Docker, seed, index, server, web app, runner, preflight
+npm run demo:start       # KAKI_DEMO_STACK=1 npm start: full stack (7 containers), seed and index
+npm run demo:stop        # stop the full stack run
+npm run demo:stack:up    # just the Docker containers (base + demo overlay)
+npm run demo:stack:down  # stop them again
+```
+
+Open `http://localhost:5173` in Chrome (`/practice` works immediately). Demo and tuning settings are documented in [`.env.example`](.env.example).
+
+```bash
+npm start                 # Slim local stack: Postgres + LiveKit Docker, server, web app, runner, preflight
 npm stop                  # Stop server, web app and runner (pass -- --stack to stop Docker too)
+npm run demo:start        # Full stack with the Nanyang Kopi demo services, seeded and indexed
 npm run dev               # Start server and Vite web app for development
 npm run npc               # Run the LiveKit room listener and practice NPC runner
-npm run stack:up          # Start the Docker Compose backing services
-npm run stack:down        # Stop the Docker Compose backing services
-npm run seed              # Idempotently seed the Kopitiam sample data into all services
-npm run seed:verify       # Verify health and seeded records across the Docker stack
+npm run stack:up          # Start the slim Docker Compose stack (Postgres + LiveKit)
+npm run stack:down        # Stop the slim Docker Compose stack
+npm run seed              # Idempotently seed the Kopitiam sample data (needs the demo stack)
+npm run seed:verify       # Verify health and seeded records across the demo Docker stack
 npm run index:knowledge   # Embed and index sample company records into pgvector
 npm run knowledge:check   # Verify hybrid pgvector + full-text retrieval and role filtering
 npm run meeting:reset     # Clear saved meeting state in PostgreSQL
@@ -219,19 +230,19 @@ npm test                  # Run the Vitest unit and integration suite
 
 Templates for running Kaki on a Linux server (for example at `kaki.example.com` in `/opt/kaki`) live under [`deploy/`](deploy/self-host/README.md):
 
-- [`deploy/self-host/`](deploy/self-host/README.md) provides a `Caddyfile` that terminates HTTPS for `{$KAKI_DOMAIN}`, proxies `/api/*`, `/ws*` and `/health` to the Kaki server on `127.0.0.1:3001`, proxies `/rtc*` to LiveKit on `127.0.0.1:7880`, and serves the built web app from `web/dist`. `docker-compose.override.yml` sets public hostnames (`${KAKI_DOMAIN:-kaki.example.com}`) and LiveKit's node IP (`${KAKI_PUBLIC_IP}`) when hosting the bundled Docker services.
+- [`deploy/self-host/`](deploy/self-host/README.md) provides a `Caddyfile` that terminates HTTPS for `{$KAKI_DOMAIN}`, proxies `/api/*`, `/ws*` and `/health` to the Kaki server on `127.0.0.1:3001`, proxies `/rtc*` to LiveKit on `127.0.0.1:7880`, and serves the built web app from `web/dist`. `docker-compose.override.yml` sets public hostnames (`${KAKI_DOMAIN:-kaki.example.com}`) and LiveKit's node IP (`${KAKI_PUBLIC_IP}`) when hosting the bundled Docker services; it must be layered over both the base and demo Compose files (`docker compose -f docker/docker-compose.yml -f docker/docker-compose.demo.yml -f deploy/self-host/docker-compose.override.yml up -d`) because the sample-tool service definitions live in the demo overlay, and it refuses to start LiveKit without real `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` values.
 - [`deploy/systemd/`](deploy/systemd/README.md) holds `kaki-server.service` and `kaki-npc.service`, which run the API server and room runner with `NODE_ENV=production` so development-only flags such as fake speech are refused (`fakeSpeech` is reported on `/health`).
 - [`deploy/journald/`](deploy/journald/kaki-retention.conf) caps systemd journal retention at 30 days with daily rotation so logs containing meeting text age out on schedule.
 - [`deploy/backup/`](deploy/backup/README.md) runs `pg_dump` inside the PostgreSQL container at 02:30 UTC via `kaki-backup.timer`, verifies the compressed SQL dump, stores it `0600` in `/var/backups/kaki` and removes dumps older than 7 days. Restore steps are in [`deploy/backup/README.md`](deploy/backup/README.md#restore).
 
 ## Integrations
 
-All local backing services are defined in [`docker/docker-compose.yml`](docker/docker-compose.yml) (see [`docker/README.md`](docker/README.md)). On a local stack, the seeded fictional Nanyang Kopi accounts use `demo` / `demo` (plus colleague accounts `wei-ling` in Gitea or `weiling` in Mattermost, `arjun`, `mei` and `daniel` with password `demo`, configured in `docker/seed/env.ts`).
+All local backing services are defined in [`docker/docker-compose.yml`](docker/docker-compose.yml) (the slim default) with the fictional Nanyang Kopi services in [`docker/docker-compose.demo.yml`](docker/docker-compose.demo.yml) — see [`docker/README.md`](docker/README.md). On a demo stack, the seeded fictional Nanyang Kopi accounts use `demo` / `demo` (plus colleague accounts `wei-ling` in Gitea or `weiling` in Mattermost, `arjun`, `mei` and `daniel` with password `demo`, configured in `docker/seed/env.ts`).
 
 | Service | Role in Kaki | Local endpoint | Default local login | Connector |
 | --- | --- | --- | --- | --- |
 | PostgreSQL + `pgvector` | Accounts, workspaces, persisted meetings and 1024-d embeddings | `127.0.0.1:5433` | `kaki` / `kaki_dev_password` | `server/src/persist/`, `server/src/wingman/knowledge/` |
-| LiveKit + Azure Speech | WebRTC audio rooms, VAD, server STT and practice TTS | `ws://127.0.0.1:7880` | `devkey` / `secret` | `server/src/services/livekit.ts`, `server/src/npc/` |
+| LiveKit + Azure Speech | WebRTC audio rooms, VAD, server STT and practice TTS | `ws://127.0.0.1:7880` | Random pair generated per `npm start` run (`LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`) | `server/src/services/livekit.ts`, `server/src/npc/` |
 | Gitea | Creates repository issues from approved drafts | `http://127.0.0.1:8082` | `demo` / `demo` | `server/src/action/gitea.ts` |
 | Mattermost | Posts approved updates to team channels | `http://127.0.0.1:8083` | `demo` / `demo` | `server/src/action/mattermost.ts` |
 | Wiki.js | Publishes wiki pages and approved meeting minutes via GraphQL | `http://127.0.0.1:8081` | `demo` / `demo` | `server/src/action/wiki.ts` |

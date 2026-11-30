@@ -22,5 +22,8 @@ services:
     ports: !override
       - "5232:5232"
   livekit:
-    command: ["--dev", "--bind", "0.0.0.0", "--node-ip", "${KAKI_PUBLIC_IP:-203.0.113.10}"]
-    env_file: livekit.env
+    command: ["--bind", "0.0.0.0", "--node-ip", "${KAKI_PUBLIC_IP:-203.0.113.10}"]
+    environment:
+      # A public deployment must never fall back to the dev keys: compose stops with an error until
+      # LIVEKIT_API_KEY / LIVEKIT_API_SECRET are set in docker/.env.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in docker/.env}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in docker/.env}"

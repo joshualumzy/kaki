@@ -47,18 +47,18 @@ describe('embedding size setting', () => {
 describe('gateway provider and optional embedding resolution', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('configures OpenAI chat and text-embedding-3-small (1024 dims) from a single OPENAI_API_KEY', async () => {
+  it('auto-enables OpenAI embeddings only on the official api.openai.com endpoint', async () => {
     const fetchMock = mockEmbeddings();
-    const env = { OPENAI_API_KEY: 'sk-openai', OPENAI_BASE_URL: 'https://openrouter.example/v1/' };
+    const env = { OPENAI_API_KEY: 'sk-openai' };
     expect(missingGatewayEnv(env)).toEqual([]);
     expect(missingSearchEnv({ ...env, POSTGRES_URL: 'postgres://localhost/kaki' })).toEqual([]);
 
     const config = gatewayConfigFromEnv(env);
     expect(embeddingsEnabled(config)).toBe(true);
     expect(config).toEqual({
-      baseUrl: 'https://openrouter.example/v1',
+      baseUrl: 'https://api.openai.com/v1',
       apiKey: 'sk-openai',
-      embedBaseUrl: 'https://openrouter.example/v1',
+      embedBaseUrl: 'https://api.openai.com/v1',
       embedApiKey: 'sk-openai',
       chatModel: 'gpt-4o-mini',
       embedModel: 'text-embedding-3-small',
@@ -66,11 +66,74 @@ describe('gateway provider and optional embedding resolution', () => {
     });
 
     await embedTexts(config, ['kopi']);
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://openrouter.example/v1/embeddings');
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.openai.com/v1/embeddings');
     expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toMatchObject({
       model: 'text-embedding-3-small',
       dimensions: 1024,
     });
+  });
+
+  it('stays full-text-only on a custom OPENAI_BASE_URL unless embeddings are explicitly enabled, and says how', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const env = { OPENAI_API_KEY: 'sk-openai', OPENAI_BASE_URL: 'https://openrouter.example/v1' };
+
+    const config = gatewayConfigFromEnv(env);
+    expect(embeddingsEnabled(config)).toBe(false);
+    expect(config).toEqual({
+      baseUrl: 'https://openrouter.example/v1',
+      apiKey: 'sk-openai',
+      embedBaseUrl: undefined,
+      embedApiKey: undefined,
+      chatModel: 'gpt-4o-mini',
+    });
+    expect(info).toHaveBeenCalledTimes(1);
+    expect(info.mock.calls[0]![0]).toMatch(/KAKI_EMBED_PROVIDER=openai/);
+    info.mockRestore();
+  });
+
+  it('opts a custom OPENAI_BASE_URL into embeddings with an explicit KAKI_EMBED_PROVIDER or model', async () => {
+    const fetchMock = mockEmbeddings();
+    const viaProvider = gatewayConfigFromEnv({
+      OPENAI_API_KEY: 'sk-openai',
+      OPENAI_BASE_URL: 'https://openrouter.example/v1',
+      KAKI_EMBED_PROVIDER: 'openai',
+    });
+    expect(embeddingsEnabled(viaProvider)).toBe(true);
+    expect(viaProvider).toMatchObject({
+      embedBaseUrl: 'https://openrouter.example/v1',
+      embedModel: 'text-embedding-3-small',
+    });
+
+    const viaModel = gatewayConfigFromEnv({
+      OPENAI_API_KEY: 'sk-openai',
+      OPENAI_BASE_URL: 'https://openrouter.example/v1',
+      KAKI_EMBED_MODEL: 'text-embedding-3-small',
+    });
+    expect(embeddingsEnabled(viaModel)).toBe(true);
+
+    await embedTexts(viaProvider, ['kopi']);
+    expect(fetchMock.mock.calls[0]![0]).toBe('https://openrouter.example/v1/embeddings');
+  });
+
+  it('warns naming the missing key when an explicit KAKI_EMBED_PROVIDER has no key', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const soclaas = gatewayConfigFromEnv({
+      OPENAI_API_KEY: 'sk-openai',
+      KAKI_EMBED_PROVIDER: 'soclaas',
+    });
+    expect(embeddingsEnabled(soclaas)).toBe(false);
+
+    const openai = gatewayConfigFromEnv({
+      SOCLAAS_LLM_API_KEY: 'sk-soclaas',
+      KAKI_EMBED_PROVIDER: 'openai',
+    });
+    expect(embeddingsEnabled(openai)).toBe(false);
+
+    const messages = warn.mock.calls.map((call) => String(call[0]));
+    expect(messages.some((message) => /KAKI_EMBED_PROVIDER=soclaas .*SOCLAAS_LLM_API_KEY/.test(message))).toBe(true);
+    expect(messages.some((message) => /KAKI_EMBED_PROVIDER=openai .*OPENAI_API_KEY/.test(message))).toBe(true);
+    warn.mockRestore();
   });
 
   it('enables FTS-only mode without requiring SOCLAAS_LLM_API_KEY when only FEIFEI_DEEPSEEK_API_KEY is set', async () => {

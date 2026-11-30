@@ -27,6 +27,15 @@ export type EmbedProviderSetting = 'soclaas' | 'openai' | 'none';
 const DEFAULT_SOCLAAS_EMBED_MODEL = 'qwen3-embedding';
 const DEFAULT_OPENAI_EMBED_MODEL = 'text-embedding-3-small';
 
+/** The official OpenAI endpoint is the only chat base URL known to also serve embeddings by default. */
+function isOfficialOpenAiBaseUrl(baseUrl: string): boolean {
+  try {
+    return new URL(baseUrl).host === 'api.openai.com';
+  } catch {
+    return false;
+  }
+}
+
 function parseEmbedProvider(raw: string | undefined): EmbedProviderSetting | undefined {
   const value = raw?.trim().toLowerCase();
   if (value === undefined || value === '') return undefined;
@@ -83,10 +92,29 @@ export function gatewayConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Gate
     embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
   } else if ((embedProvider === undefined || embedProvider === 'openai') && hasOpenAi) {
     const openai = providerSettings('openai', env);
-    embedBaseUrl = openai.baseUrl.replace(/\/+$/, '');
-    embedApiKey = openai.apiKey;
-    embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_OPENAI_EMBED_MODEL;
-    embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+    // A custom chat endpoint may not serve text-embedding-3-small, so embeddings only start by
+    // default on the official api.openai.com; elsewhere they need an explicit opt-in, and search
+    // stays on Postgres full-text with one message saying how to turn them on.
+    const autoEmbedAllowed =
+      isOfficialOpenAiBaseUrl(openai.baseUrl) || (env.KAKI_EMBED_MODEL?.trim() ?? '') !== '';
+    if (embedProvider === 'openai' || autoEmbedAllowed) {
+      embedBaseUrl = openai.baseUrl.replace(/\/+$/, '');
+      embedApiKey = openai.apiKey;
+      embedModel = env.KAKI_EMBED_MODEL?.trim() || DEFAULT_OPENAI_EMBED_MODEL;
+      embedDimensions = parseEmbedDimensions(rawDimensions || '1024');
+    } else {
+      console.info(
+        'kaki knowledge: OPENAI_BASE_URL is a custom endpoint, so company search runs Postgres full-text only. ' +
+          'Set KAKI_EMBED_PROVIDER=openai (and KAKI_EMBED_MODEL if the endpoint serves another embedding model) to enable embeddings.',
+      );
+    }
+  }
+
+  // An explicitly chosen provider whose key is absent must not silently degrade to full-text search.
+  if (embedBaseUrl === undefined && embedProvider !== undefined && embedProvider !== 'none') {
+    console.warn(
+      `kaki knowledge: KAKI_EMBED_PROVIDER=${embedProvider} is set but ${llmProviderKeyName(embedProvider)} is missing or empty; company search runs Postgres full-text only.`,
+    );
   }
 
   return {
