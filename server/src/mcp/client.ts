@@ -107,6 +107,30 @@ export class McpRuntimeError extends Error {
   }
 }
 
+/** One configured MCP server that could not be reached during discovery. */
+export interface McpServerFailure {
+  server: string;
+  message: string;
+}
+
+/**
+ * Raised when every configured MCP server failed discovery, so callers can tell an outage apart
+ * from a workspace with genuinely no tools.
+ */
+export class McpDiscoveryError extends Error {
+  readonly failures: readonly McpServerFailure[];
+
+  constructor(workspaceId: string, failures: readonly McpServerFailure[]) {
+    super(
+      `MCP discovery failed for workspace ${workspaceId}: every configured server failed (` +
+        failures.map((failure) => `${failure.server}: ${failure.message}`).join('; ') +
+        ')',
+    );
+    this.name = 'McpDiscoveryError';
+    this.failures = failures;
+  }
+}
+
 const WRITE_TOOL_TOKENS = new Set([
   'write',
   'create',
@@ -169,7 +193,8 @@ function tokenizeToolName(name: string): string[] {
 
 /**
  * Derive whether an MCP tool is safe for read-only discovery/queries without human approval.
- * Explicit `destructiveHint: true`, `readOnlyHint: false`, or write/destructive naming forces `false`.
+ * Any write/destructive verb in the tool name forces `false`, whatever the annotations claim;
+ * `readOnlyHint: true` can only add read-only status to names that carry no write verb.
  */
 export function isReadOnlyMcpTool(name: string, annotations?: McpToolAnnotations): boolean {
   if (annotations?.destructiveHint === true) return false;
@@ -177,13 +202,10 @@ export function isReadOnlyMcpTool(name: string, annotations?: McpToolAnnotations
 
   const tokens = tokenizeToolName(name);
   const hasWriteVerb = tokens.some((token) => WRITE_TOOL_TOKENS.has(token));
+  if (hasWriteVerb) return false;
 
-  if (annotations?.readOnlyHint === true) {
-    // Even with readOnlyHint, an explicit `write` token in the tool name fails closed to false.
-    return !tokens.includes('write');
-  }
-
-  if (hasWriteVerb || tokens.length === 0) return false;
+  if (annotations?.readOnlyHint === true) return true;
+  if (tokens.length === 0) return false;
   return READ_TOOL_VERBS.has(tokens[0]!) || tokens.some((token) => READ_TOOL_VERBS.has(token));
 }
 
@@ -208,15 +230,72 @@ function requestUrlString(input: string | URL | Request): string {
   return input.url;
 }
 
+const BLOCKED_ADDRESS_ERROR =
+  'Private, loopback, and metadata MCP URLs are not allowed when KAKI_AUTH=1.';
+
+/**
+ * A DNS lookup for the restricted dispatcher's socket: every resolved address must be public, so
+ * the address the connection actually uses is checked, not just the preflight lookup. Undici calls
+ * this once per new connection, so reconnections are re-checked too.
+ */
+function restrictedConnectLookup(lookupHost: HostLookupFn) {
+  return (
+    hostname: string,
+    _options: unknown,
+    callback: (
+      error: NodeJS.ErrnoException | null,
+      addresses: Array<{ address: string; family: number }>,
+    ) => void,
+  ): void => {
+    void (async () => {
+      try {
+        const addresses = await lookupHost(hostname);
+        if (addresses.length === 0 || addresses.some((address) => isBlockedMcpHostOrIp(address))) {
+          callback(new McpConfigError(BLOCKED_ADDRESS_ERROR), []);
+          return;
+        }
+        callback(
+          null,
+          addresses.map((address) => ({
+            address,
+            family: isIP(address) === 6 ? 6 : 4,
+          })),
+        );
+      } catch (error) {
+        callback(error as NodeJS.ErrnoException, []);
+      }
+    })();
+  };
+}
+
+/**
+ * A fetch bound to the undici dispatcher that pins every new MCP connection to a public address
+ * while `KAKI_AUTH=1` is active. Undici is loaded lazily and supplies its own matching `fetch`, so
+ * the dispatcher and the request path always speak the same undici version; if undici is missing,
+ * the connection fails loudly rather than silently dropping the address check.
+ */
+async function restrictedFetchWithLookup(
+  lookupHost: HostLookupFn,
+): Promise<{ fetch: typeof fetch; dispatcher: unknown }> {
+  const { Agent, fetch: undiciFetch } = await import('undici');
+  const dispatcher = new Agent({ connect: { lookup: restrictedConnectLookup(lookupHost) } });
+  return { fetch: undiciFetch as unknown as typeof fetch, dispatcher };
+}
+
 /**
  * Wrap `fetch` so every outgoing MCP HTTP request re-checks the URL scheme, credentials, redirects,
- * and (when SSRF protection is active) both literal IPs and DNS-resolved addresses.
+ * and (when SSRF protection is active) both literal IPs and DNS-resolved addresses. The resolved
+ * address is also enforced at connection time via the dispatcher's lookup, closing the
+ * DNS-rebinding window between the preflight lookup and the socket connection; undici calls that
+ * lookup once per new connection, so reconnections are re-checked too.
  */
 export function createGuardedMcpFetch(
   baseFetch: typeof fetch,
   env: NodeJS.ProcessEnv = process.env,
   lookupHost?: HostLookupFn | false,
 ): typeof fetch {
+  let pinned: Promise<{ fetch: typeof fetch; dispatcher: unknown }> | undefined;
+
   return async (
     input: Parameters<typeof fetch>[0],
     init?: Parameters<typeof fetch>[1],
@@ -228,6 +307,8 @@ export function createGuardedMcpFetch(
     }
 
     const restricted = isPrivateMcpUrlRestricted(env);
+    const nextInit: RequestInit = restricted ? { ...init, redirect: 'error' } : { ...init };
+    let doFetch = baseFetch;
     if (restricted && lookupHost !== false) {
       const parsed = new URL(check.url);
       const cleanHost = parsed.hostname.replace(/^\[|\]$/g, '');
@@ -241,17 +322,24 @@ export function createGuardedMcpFetch(
           );
         }
         if (addresses.length === 0 || addresses.some((address) => isBlockedMcpHostOrIp(address))) {
-          throw new McpConfigError(
-            'Private, loopback, and metadata MCP URLs are not allowed when KAKI_AUTH=1.',
-          );
+          throw new McpConfigError(BLOCKED_ADDRESS_ERROR);
         }
       }
+
+      if (pinned === undefined) {
+        pinned = restrictedFetchWithLookup(
+          lookupHost === undefined ? defaultLookupHost : lookupHost,
+        ).catch((error: unknown) => {
+          pinned = undefined;
+          throw error;
+        });
+      }
+      const connection = await pinned;
+      (nextInit as { dispatcher?: unknown }).dispatcher = connection.dispatcher;
+      doFetch = connection.fetch;
     }
 
-    const nextInit: RequestInit = restricted
-      ? { ...init, redirect: 'error' }
-      : { ...init };
-    return baseFetch(input, nextInit);
+    return doFetch(input, nextInit);
   };
 }
 
@@ -562,16 +650,24 @@ export function createMcpRuntime(options: McpRuntimeOptions = {}): McpRuntime {
           const signal = combinedSignal(timeoutMs);
           try {
             const transport = await openTransport(server);
-            return await listServerTools(server.name, transport, signal);
+            return { ok: true as const, tools: await listServerTools(server.name, transport, signal) };
           } catch (error) {
             warn(
               `kaki mcp: could not list tools from "${server.name}" in workspace ${workspaceId}: ${errorMessage(error)}`,
             );
-            return [];
+            return {
+              ok: false as const,
+              failure: { server: server.name, message: errorMessage(error) },
+            };
           }
         }),
       );
-      return results.flat();
+
+      const failures = results.flatMap((result) => (result.ok ? [] : [result.failure]));
+      if (failures.length === servers.length) {
+        throw new McpDiscoveryError(workspaceId, failures);
+      }
+      return results.flatMap((result) => (result.ok ? result.tools : []));
     },
 
     async callTool(workspaceId, call, callOptions) {

@@ -91,8 +91,13 @@ function words(text: string): string[] {
     .filter((word) => word !== '');
 }
 
-function normalizeQuery(question: string): string {
-  return words(question).join(' ');
+/**
+ * Cache identity for one question: the full Unicode question with only lossless normalization.
+ * Never use the ASCII-only `words` split here — it would collapse non-ASCII questions and
+ * punctuation-distinguished identifiers ("C++" vs "C#") onto one key.
+ */
+function normalizeCacheQuestion(question: string): string {
+  return question.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function cacheKey(workspaceId: string, server: string, tool: string, question: string): string {
@@ -414,7 +419,7 @@ export function createMcpCompanySearch(options: McpCompanySearchOptions): Search
       .sort((a, b) => b.score - a.score || a.tool.name.localeCompare(b.tool.name))
       .slice(0, MAX_TOOLS_PER_QUERY);
 
-    const normalized = normalizeQuery(question);
+    const normalized = normalizeCacheQuestion(question);
     const facts: Fact[] = [];
     let attempted = 0;
     let failed = 0;

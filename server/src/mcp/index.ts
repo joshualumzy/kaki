@@ -21,6 +21,7 @@ export {
   createMcpRuntime,
   defaultMcpRuntime,
   isReadOnlyMcpTool,
+  McpDiscoveryError,
   McpRuntimeError,
   type FakeMcpRuntime,
   type FakeMcpRuntimeOptions,
@@ -31,6 +32,7 @@ export {
   type McpDiscoveredTool,
   type McpRuntime,
   type McpRuntimeOptions,
+  type McpServerFailure,
   type McpToolAnnotations,
   type McpToolCallResult,
 } from './client';

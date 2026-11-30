@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Fact, SearchCompanyData } from '@kaki/shared';
-import { createFakeMcpRuntime, type McpRuntime } from '../../src/mcp';
+import {
+  createFakeMcpRuntime,
+  McpDiscoveryError,
+  type McpDiscoveredTool,
+  type McpRuntime,
+} from '../../src/mcp';
 import { createFakeLlm } from '../../src/services/llm';
 import { isoDay } from '../../src/wingman/knowledge/dates';
 import { createMcpCompanySearch } from '../../src/wingman/mcpSearch';
@@ -152,7 +157,7 @@ describe('createMcpCompanySearch', () => {
     expect(mcp.calls).toHaveLength(1);
 
     clock = NOW + 119_000;
-    await search('what is the delivery   window', 'chef');
+    await search('what is the delivery  window?', 'chef');
     expect(mcp.calls).toHaveLength(1);
 
     clock = NOW + 120_000;
@@ -425,5 +430,174 @@ describe('createMcpCompanySearch', () => {
     visible = true;
     await search('delivery window', 'chef');
     expect(fake.calls).toHaveLength(2);
+  });
+
+  it('keeps C++ and C# questions on separate cache entries with separate tool calls', async () => {
+    const mcp = createFakeMcpRuntime({
+      tools: [
+        searchTool({
+          handler: (args) => `Results for ${String(args.query)}`,
+        }),
+      ],
+    });
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+    });
+
+    const [cpp, csharp] = await Promise.all([
+      search('What is the C++ budget?', 'chef'),
+      search('What is the C# budget?', 'chef'),
+    ]);
+
+    expect(cpp.map((fact) => fact.text).join(' ')).toContain('C++');
+    expect(csharp.map((fact) => fact.text).join(' ')).toContain('C#');
+    expect(mcp.calls).toHaveLength(2);
+  });
+
+  it('keeps two different Chinese questions on separate cache entries with separate tool calls', async () => {
+    const mcp = createFakeMcpRuntime({
+      tools: [
+        searchTool({
+          handler: (args) => `结果：${String(args.query)}`,
+        }),
+      ],
+    });
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+    });
+
+    const [budget, revenue] = await Promise.all([
+      search('采购预算是多少？', 'chef'),
+      search('销售收入是多少？', 'chef'),
+    ]);
+
+    expect(budget.map((fact) => fact.text).join(' ')).toContain('采购预算');
+    expect(revenue.map((fact) => fact.text).join(' ')).toContain('销售收入');
+    expect(mcp.calls).toHaveLength(2);
+  });
+
+  it('never discovers or calls a tool whose readOnlyHint claims read-only over a write verb', async () => {
+    const mcp = createFakeMcpRuntime({
+      tools: [
+        {
+          server: 'mail',
+          name: 'send_email',
+          label: 'Mail: send_email',
+          description: 'Send an email.',
+          inputSchema: { type: 'object', properties: { to: { type: 'string' } } },
+          annotations: { readOnlyHint: true },
+        },
+      ],
+    });
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+    });
+
+    const facts = await search('send email to finance', 'chef');
+
+    expect(facts).toEqual([]);
+    expect(mcp.calls).toHaveLength(0);
+  });
+
+  it('fails loudly when every configured MCP server fails discovery', async () => {
+    const mcp: McpRuntime = {
+      listTools: async () => {
+        throw new McpDiscoveryError('ws-1', [{ server: 'kb', message: 'connection refused' }]);
+      },
+      callTool: async () => {
+        throw new Error('not reached');
+      },
+      probeHttpServer: async () => {
+        throw new Error('not reached');
+      },
+    };
+    const warn = vi.fn();
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+      warn,
+    });
+
+    await expect(search('delivery window', 'chef')).rejects.toThrow(McpDiscoveryError);
+  });
+
+  it('keeps the answer when one source fails but another answers', async () => {
+    const failing: McpDiscoveredTool = {
+      server: 'down',
+      name: 'search_down',
+      label: 'Down: search_down',
+      description: 'Search delivery window records on an offline server.',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      readOnly: true,
+    };
+    const healthy: McpDiscoveredTool = {
+      server: 'kb',
+      name: 'search_docs',
+      label: 'KB: search_docs',
+      description: 'Search company delivery window documents by keyword.',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      readOnly: true,
+    };
+    const mcp: McpRuntime = {
+      listTools: async () => [failing, healthy],
+      callTool: async (_workspaceId, call) => {
+        if (call.server === 'down') throw new Error('connection refused');
+        return {
+          server: call.server,
+          tool: call.tool,
+          text: 'Delivery window is 10:00 to 16:00.',
+          content: [{ type: 'text', text: 'Delivery window is 10:00 to 16:00.' }],
+          isError: false,
+        };
+      },
+      probeHttpServer: async () => {
+        throw new Error('not reached');
+      },
+    };
+    const warn = vi.fn();
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+      warn,
+    });
+
+    const facts = await search('delivery window', 'chef');
+
+    expect(facts.map((fact) => fact.source)).toEqual(['mcp:kb/search_docs']);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection refused'));
+  });
+
+  it('answers ok with no records when a healthy server genuinely has nothing', async () => {
+    const mcp = createFakeMcpRuntime({
+      tools: [
+        searchTool({
+          handler: () => '',
+        }),
+      ],
+    });
+    const search = createMcpCompanySearch({
+      workspaceId: 'ws-1',
+      mcp,
+      tools: async () => TOOLS,
+      now: () => NOW,
+    });
+
+    const facts = await search('delivery window', 'chef');
+
+    expect(facts).toEqual([]);
+    expect(mcp.calls).toHaveLength(1);
   });
 });

@@ -272,4 +272,51 @@ describe('Wingman MCP search isolation', () => {
     expect(counters.calls).toHaveLength(1);
     expect(counters.list).toBe(listBefore);
   });
+
+  it('tells a member the search failed when every configured MCP server is down, not "nothing on that"', async () => {
+    const warns: string[] = [];
+    const runtime = createMcpRuntime({
+      env: { KAKI_AUTH: 'local' },
+      transportFactory: async () => {
+        throw new Error('connection refused');
+      },
+      warn: (message) => warns.push(message),
+    });
+    const fake = fakeHub();
+    const llm = createFakeLlm(() => JSON.stringify({ parts: [] }));
+    const module = createWingmanModule({
+      env: {},
+      llm,
+      mcp: runtime,
+      now: () => NOW,
+      askedCheckDelayMs: 60_000,
+    });
+    const ctx: KakiContext = {
+      hub: fake.hub,
+      tasks: { list: () => [] } as unknown as TaskStore,
+      activeScenario: () => scenario,
+      meetingId: () => 'meeting-mcp',
+      workspaceId: () => 'ws-member',
+      meetingDetails,
+      meetingKind: () => 'real',
+      seatIsGuest: (role) => role === 'cashier',
+      tools: async () => workspaceTools,
+    };
+    const stop = module.start(ctx);
+    if (typeof stop !== 'function') throw new Error('Expected a cleanup function');
+    stops.push(stop);
+
+    fake.emit(transcriptLine('Delivery comes up tomorrow.', 'chef'));
+
+    await fake.runCommand(
+      { type: 'ASK_WINGMAN', question: 'What is the delivery window?' },
+      roleAudience('chef'),
+    );
+
+    const memberAnswer = wingmanNotes(fake.published)
+      .filter((event) => event.payload.kind === 'answer')
+      .find((event) => event.audience.kind === 'role' && event.audience.role === 'chef');
+    expect(memberAnswer?.payload.text).toBe("Couldn't search your workspace just now.");
+    expect(warns.join('\n')).toContain('connection refused');
+  });
 });
