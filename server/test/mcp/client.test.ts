@@ -6,13 +6,14 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createFakeMcpRuntime,
   createGuardedMcpFetch,
   createMcpRuntime,
   isReadOnlyMcpTool,
   McpConfigError,
+  McpDiscoveryError,
   McpRuntimeError,
 } from '../../src/mcp';
 
@@ -182,6 +183,15 @@ describe('isReadOnlyMcpTool classification', () => {
     expect(isReadOnlyMcpTool('get_and_delete_record')).toBe(false);
     expect(isReadOnlyMcpTool('opaque_tool')).toBe(false);
   });
+
+  it('never trusts readOnlyHint over a write or destructive verb in the tool name', () => {
+    expect(isReadOnlyMcpTool('send_email', { readOnlyHint: true })).toBe(false);
+    expect(isReadOnlyMcpTool('delete_issue', { readOnlyHint: true })).toBe(false);
+    expect(isReadOnlyMcpTool('execute_command', { readOnlyHint: true })).toBe(false);
+    expect(isReadOnlyMcpTool('sendEmail', { readOnlyHint: true })).toBe(false);
+    expect(isReadOnlyMcpTool('send_email')).toBe(false);
+    expect(isReadOnlyMcpTool('execute_command', { readOnlyHint: true, destructiveHint: false })).toBe(false);
+  });
 });
 
 describe('createFakeMcpRuntime', () => {
@@ -335,6 +345,71 @@ describe('real SDK McpRuntime over InMemoryTransport, Streamable HTTP, and stdio
     ).rejects.toThrow(McpRuntimeError);
   });
 
+  it('throws McpDiscoveryError when every configured server fails discovery, so an outage is not mistaken for no tools', async () => {
+    const warns: string[] = [];
+    const runtime = createMcpRuntime({
+      env: { KAKI_AUTH: 'local' },
+      transportFactory: async () => {
+        throw new Error('connection refused');
+      },
+      warn: (message) => warns.push(message),
+    });
+    const workspaceTools = {
+      readOnly: false,
+      mcp: { name: 'linear', url: 'https://mcp.linear.app/mcp', token: 'tok' },
+    };
+
+    const caught: unknown = await runtime.listTools('ws-outage', workspaceTools).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(caught).toBeInstanceOf(McpDiscoveryError);
+    expect((caught as McpDiscoveryError).failures).toEqual([
+      { server: 'linear', message: 'connection refused' },
+    ]);
+    expect((caught as McpDiscoveryError).message).toContain('every configured server failed');
+    expect(warns).toHaveLength(1);
+  });
+
+  it('still returns the reachable servers\u2019 tools when only some configured servers fail discovery', async () => {
+    const dir = await makeTempDir();
+    const mcpConfigPath = path.join(dir, 'mcp.json');
+    await writeFile(
+      mcpConfigPath,
+      JSON.stringify({
+        mcpServers: {
+          broken: { command: 'definitely-not-a-real-binary' },
+        },
+      }),
+      'utf8',
+    );
+    const runtime = createMcpRuntime({
+      env: { KAKI_AUTH: 'local', KAKI_MCP_CONFIG: mcpConfigPath },
+      transportFactory: async (config) => {
+        if (config.name === 'broken') {
+          throw new Error('connection refused');
+        }
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const server = buildTestMcpServer([]);
+        await server.connect(serverTransport);
+        return clientTransport;
+      },
+      warn: () => undefined,
+    });
+    const workspaceTools = {
+      readOnly: false,
+      mcp: { name: 'linear', url: 'https://mcp.linear.app/mcp', token: 'tok' },
+    };
+
+    const tools = await runtime.listTools('ws-partial', workspaceTools);
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'search_issues',
+      'create_issue',
+      'delete_issue',
+    ]);
+  });
+
   it('probes, authenticates, lists, and calls a real Streamable HTTP MCP server and enforces SSRF under KAKI_AUTH=1', async () => {
     const remote = await startHttpMcpServer({ expectedBearer: 'lin_secret_token' });
     const localRuntime = createMcpRuntime({ env: { KAKI_AUTH: 'local' } });
@@ -403,6 +478,34 @@ describe('real SDK McpRuntime over InMemoryTransport, Streamable HTTP, and stdio
 
     await expect(guarded('https://rebind.attacker.example/mcp')).rejects.toThrow(McpConfigError);
     expect(networkCalled).toBe(false);
+  });
+
+  it('refuses the connection itself when DNS rebinds to a private address after a public preflight lookup', async () => {
+    const lookups: Array<string | undefined> = [];
+    const lookupMock = vi.fn(async (hostname: string) => {
+      lookups.push(hostname);
+      return lookups.length === 1 ? ['93.184.216.34'] : ['127.0.0.1'];
+    });
+    const guarded = createGuardedMcpFetch(fetch, { KAKI_AUTH: '1' }, lookupMock);
+
+    const error: unknown = await guarded('http://rebind.attacker.example/mcp').then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    // Undici wraps connection errors in `TypeError: fetch failed`; the guarded lookup error is the cause.
+    const messages: string[] = [];
+    let cause: unknown = error;
+    while (cause instanceof Error) {
+      messages.push(cause.message);
+      cause = (cause as TypeError).cause;
+    }
+    expect(messages.join('\n')).toMatch(/Private, loopback, and metadata/);
+    // Once for the preflight check, once for the connection the dispatcher opens.
+    expect(lookupMock.mock.calls.map((call) => call[0])).toEqual([
+      'rebind.attacker.example',
+      'rebind.attacker.example',
+    ]);
   });
 
   it('connects to a local stdio MCP server configured via mcp.json', async () => {
