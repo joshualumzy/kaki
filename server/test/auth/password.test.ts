@@ -302,6 +302,84 @@ describe('self-hosted email and password auth', () => {
     expect(limitedLogin.status).toBe(429);
   });
 
+  it('admits only one of many concurrent password guesses past the rate limits', async () => {
+    const { base } = await buildPasswordApp({
+      loginAccountAttemptLimit: 1,
+      loginIpAttemptLimit: 1,
+    });
+    const registered = await fetch(`${base}/api/auth/password/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Ada',
+        email: 'ada@example.com',
+        password: 'analytical-engine-1843',
+      }),
+    });
+    expect(registered.status).toBe(200);
+
+    const guesses = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        fetch(`${base}/api/auth/password/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ email: 'ada@example.com', password: 'wrong-guess' }),
+        }),
+      ),
+    );
+    const statuses = guesses.map((response) => response.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([401, 429, 429, 429, 429, 429, 429, 429]);
+
+    // The one admitted guess spent the window: even the right password is refused now.
+    const after = await fetch(`${base}/api/auth/password/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ada@example.com', password: 'analytical-engine-1843' }),
+    });
+    expect(after.status).toBe(429);
+  });
+
+  it('releases a reserved login attempt on success so a successful sign-in spends no budget', async () => {
+    const { base } = await buildPasswordApp({
+      loginAccountAttemptLimit: 1,
+      loginIpAttemptLimit: 1,
+    });
+    const registered = await fetch(`${base}/api/auth/password/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Ada',
+        email: 'ada@example.com',
+        password: 'analytical-engine-1843',
+      }),
+    });
+    expect(registered.status).toBe(200);
+
+    const right = await fetch(`${base}/api/auth/password/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ada@example.com', password: 'analytical-engine-1843' }),
+    });
+    expect(right.status).toBe(200);
+
+    // The successful sign-in released its reservation, so this wrong guess is the first
+    // spent attempt and is answered 401, not 429.
+    const wrong = await fetch(`${base}/api/auth/password/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ada@example.com', password: 'wrong-guess' }),
+    });
+    expect(wrong.status).toBe(401);
+
+    // The failed guess spent the one allowed attempt for the window.
+    const limited = await fetch(`${base}/api/auth/password/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ada@example.com', password: 'analytical-engine-1843' }),
+    });
+    expect(limited.status).toBe(429);
+  });
+
   it('boots KAKI_AUTH=1 without Google OAuth credentials and still catches partial Google config', async () => {
     const store = createMemoryAuthStore();
     const passwordOnlyAuth = await createAuthFromEnv({

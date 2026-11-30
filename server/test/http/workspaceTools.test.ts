@@ -663,6 +663,109 @@ describe('workspace tools API', () => {
     expect(await workspaceTools.get(workspaceId, 'mcp')).toBeUndefined();
   });
 
+  it('stores an MCP URL with query credentials in the encrypted secret and answers every API call with the redacted URL', async () => {
+    process.env.KAKI_SECRET_KEY = newKey();
+    vi.stubEnv('KAKI_AUTH', 'local');
+    const store = createMemoryAuthStore();
+    const workspaceTools = createMemoryWorkspaceToolStore();
+    const { base } = await buildApp(store, workspaceTools);
+    const ada = await signInAs(store, 'Ada');
+    const workspaceId = await createTeam(base, ada.cookie);
+
+    const mcpHttp = createServer(async (req, res) => {
+      const mcpServer = new McpSdkServer(
+        { name: 'linear-mcp', version: '1.0.0' },
+        { capabilities: { tools: {} } },
+      );
+      mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [{ name: 'search_issues', description: 'Search issues', inputSchema: { type: 'object' } }],
+      }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      res.on('close', () => {
+        void transport.close();
+        void mcpServer.close();
+      });
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    const fullUrl = `${await listen(mcpHttp)}/mcp?api_key=query-secret`;
+    const displayUrl = `${new URL(fullUrl).origin}/mcp?…`;
+    const path = `/api/workspaces/${workspaceId}/tools/mcp`;
+
+    const saved = await request(base, path, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: {
+        settings: { name: 'linear', url: fullUrl },
+        token: 'mcp-secret-bearer',
+      },
+    });
+    expect(saved.status).toBe(200);
+    const savedText = await saved.text();
+    // Neither the credential-bearing query value nor the bearer token appears in the reply.
+    expect(savedText).not.toContain('query-secret');
+    expect(savedText).not.toContain('mcp-secret-bearer');
+    expect(JSON.parse(savedText)).toMatchObject({
+      kind: 'mcp',
+      connected: true,
+      hasSecret: true,
+      settings: { name: 'linear', url: displayUrl },
+    });
+
+    // Plaintext settings hold only the redacted display URL; the full URL lives in the secret.
+    const record = await workspaceTools.get(workspaceId, 'mcp');
+    expect(record?.settings.url).toBe(displayUrl);
+    const secret = decryptSecret(record!, parseSecretKey(process.env.KAKI_SECRET_KEY));
+    expect(JSON.parse(secret)).toEqual({ url: fullUrl, token: 'mcp-secret-bearer' });
+
+    // The tools list answers with the redacted URL too.
+    const listed = await request(base, `/api/workspaces/${workspaceId}/tools`, {
+      cookie: ada.cookie,
+    });
+    expect(listed.status).toBe(200);
+    const statuses = (await listed.json()) as Array<{ kind: string; settings: { url?: string } }>;
+    expect(JSON.stringify(statuses)).not.toContain('query-secret');
+    expect(JSON.stringify(statuses)).not.toContain(fullUrl);
+    expect(statuses.find((entry) => entry.kind === 'mcp')?.settings.url).toBe(displayUrl);
+
+    // Re-saving the same address without retyping the token reuses the saved secret.
+    const resaved = await request(base, path, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: { settings: { name: 'linear', url: fullUrl } },
+    });
+    expect(resaved.status).toBe(200);
+    const resavedRecord = await workspaceTools.get(workspaceId, 'mcp');
+    expect(resavedRecord?.settings.url).toBe(displayUrl);
+    expect(JSON.parse(decryptSecret(resavedRecord!, parseSecretKey(process.env.KAKI_SECRET_KEY)))).toEqual({
+      url: fullUrl,
+      token: 'mcp-secret-bearer',
+    });
+
+    // The settings form is filled from the redacted display URL: re-saving it as shown, even with
+    // a new token, keeps the real address from the secret instead of saving `?…`.
+    const fromForm = await request(base, path, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: { settings: { name: 'linear', url: displayUrl }, token: 'rotated-bearer' },
+    });
+    expect(fromForm.status).toBe(200);
+    const fromFormRecord = await workspaceTools.get(workspaceId, 'mcp');
+    expect(fromFormRecord?.settings.url).toBe(displayUrl);
+    expect(JSON.parse(decryptSecret(fromFormRecord!, parseSecretKey(process.env.KAKI_SECRET_KEY)))).toEqual({
+      url: fullUrl,
+      token: 'rotated-bearer',
+    });
+
+    // A redacted URL for a different address has no saved full URL to restore.
+    const otherDisplay = await request(base, path, {
+      method: 'PUT',
+      cookie: ada.cookie,
+      body: { settings: { name: 'linear', url: 'https://other.example.com/mcp?…' }, token: 't' },
+    });
+    expect(otherDisplay.status).toBe(400);
+  });
+
   it('under KAKI_AUTH=1 refuses stdio fields and private/loopback URLs on both save and test without calling the target or saving', async () => {
     process.env.KAKI_SECRET_KEY = newKey();
     // Build the app in local mode, then switch to hosted mode for the requests so the route

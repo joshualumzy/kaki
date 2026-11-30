@@ -25,6 +25,8 @@ export interface McpStdioServerConfig {
   args: string[];
   env?: Record<string, string>;
   cwd?: string;
+  /** Workspace ids this entry serves; absent means "per deployment mode" (see loadLocalMcpServers). */
+  workspaces?: string[];
 }
 
 /** A remote HTTP MCP server configured in `mcp.json` or workspace tools. */
@@ -34,6 +36,8 @@ export interface McpHttpServerConfig {
   url: string;
   headers: Record<string, string>;
   source: 'local_file' | 'workspace';
+  /** Workspace ids this entry serves; absent means "per deployment mode" (see loadLocalMcpServers). */
+  workspaces?: string[];
 }
 
 /** One resolved MCP server ready for the runtime to connect to. */
@@ -44,6 +48,8 @@ export interface McpConfigOptions {
   env?: NodeJS.ProcessEnv;
   repoRoot?: string;
   cwd?: string;
+  /** Where unbound-entry warnings go; defaults to console.warn. */
+  warn?: (message: string) => void;
 }
 
 /** Raised when an MCP configuration or remote HTTP URL fails validation or security checks. */
@@ -51,6 +57,71 @@ export class McpConfigError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'McpConfigError';
+  }
+}
+
+/** True when the URL carries its credential material in the query string (`?api_key=...`). */
+export function mcpUrlHasQueryString(url: string): boolean {
+  try {
+    return new URL(url).search !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The display form of a workspace MCP URL: origin and path only, with any query string replaced
+ * by `?…`, so credential material in the query never leaves the encrypted secret store.
+ */
+export function redactMcpUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.search === '') return url;
+  return `${parsed.origin}${parsed.pathname}?…`;
+}
+
+/**
+ * The encrypted secret for a saved workspace MCP row. A URL whose credentials ride in its query
+ * string is secret material itself, so the full URL is folded into the secret next to the
+ * optional Bearer token; `undefined` means "no query credentials, store the plain token".
+ */
+export function encodeMcpSecret(url: string, token: string): string | undefined {
+  if (!mcpUrlHasQueryString(url)) return undefined;
+  const payload: Record<string, string> = { url };
+  const bearer = token.trim();
+  if (bearer !== '') payload.token = bearer;
+  return JSON.stringify(payload);
+}
+
+/** The pieces a workspace MCP row's decrypted secret can carry. */
+export interface McpSecretValues {
+  /** The full credential-bearing URL, when it was too sensitive for plaintext settings. */
+  url?: string;
+  /** The Bearer token. */
+  token?: string;
+}
+
+/**
+ * Decode a workspace MCP row's decrypted secret: either the plain bearer token (older rows) or,
+ * for a URL with query credentials, a JSON `{ url, token }` blob.
+ */
+export function decodeMcpSecret(secret: string): McpSecretValues {
+  const trimmed = secret.trim();
+  if (trimmed === '') return {};
+  if (!trimmed.startsWith('{')) return { token: trimmed };
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (!isObject(parsed)) return { token: trimmed };
+    const values: McpSecretValues = {};
+    if (typeof parsed.url === 'string' && parsed.url !== '') values.url = parsed.url;
+    if (typeof parsed.token === 'string' && parsed.token !== '') values.token = parsed.token;
+    return values;
+  } catch {
+    return { token: trimmed };
   }
 }
 
@@ -223,6 +294,23 @@ function normalizeServerName(raw: unknown): { ok: true; name: string } | { ok: f
 const FORBIDDEN_HTTP_STDIO_KEYS = ['command', 'args', 'env', 'cwd'] as const;
 
 /**
+ * The optional `workspaces` list of one mcp.json entry: the workspace ids the server is bound to.
+ * Absent means the entry follows the deployment mode when it is loaded (see loadLocalMcpServers).
+ */
+function parseWorkspacesField(spec: Record<string, unknown>, name: string): string[] | undefined {
+  if (spec.workspaces === undefined) return undefined;
+  if (
+    !Array.isArray(spec.workspaces) ||
+    spec.workspaces.some((entry) => typeof entry !== 'string' || entry.trim() === '')
+  ) {
+    throw new McpConfigError(
+      `MCP server "${name}" workspaces must be an array of non-empty workspace ids.`,
+    );
+  }
+  return spec.workspaces.map((entry) => (entry as string).trim());
+}
+
+/**
  * Validate and normalize workspace-stored MCP settings from an HTTP API request.
  * Never accepts `command`/`stdio` fields over HTTP so workspace admins cannot configure RCE vectors.
  */
@@ -322,6 +410,7 @@ export function parseMcpConfigObject(
       if (spec.cwd !== undefined && (typeof spec.cwd !== 'string' || spec.cwd.trim() === '')) {
         throw new McpConfigError(`MCP server "${name}" cwd must be a non-empty string.`);
       }
+      const workspaces = parseWorkspacesField(spec, name);
       servers.push({
         kind: 'stdio',
         name,
@@ -329,6 +418,7 @@ export function parseMcpConfigObject(
         args,
         ...(serverEnv === undefined ? {} : { env: serverEnv }),
         ...(typeof spec.cwd === 'string' ? { cwd: spec.cwd.trim() } : {}),
+        ...(workspaces === undefined ? {} : { workspaces }),
       });
       continue;
     }
@@ -342,12 +432,14 @@ export function parseMcpConfigObject(
         spec.headers === undefined
           ? {}
           : parseStringRecord(spec.headers, `MCP server "${name}" headers`);
+      const workspaces = parseWorkspacesField(spec, name);
       servers.push({
         kind: 'http',
         name,
         url: validated.url,
         headers,
         source: 'local_file',
+        ...(workspaces === undefined ? {} : { workspaces }),
       });
       continue;
     }
@@ -358,22 +450,53 @@ export function parseMcpConfigObject(
   return servers;
 }
 
+/** Workspace ids already warned about, so an unbound mcp.json entry is named once per process. */
+const unboundServersWarned = new Set<string>();
+
 /**
- * Load local `mcp.json` servers for a workspace. The built-in sample workspace ignores any default
- * repo-root `mcp.json` unless `KAKI_MCP_CONFIG` is explicitly set.
+ * Whether this deployment runs in multi-user mode (`KAKI_AUTH=1`, password or Google sign-in),
+ * the same detection the auth module uses. Everything else is the local-owner mode: one person
+ * on loopback who owns every workspace.
+ */
+function isMultiUserMode(env: NodeJS.ProcessEnv): boolean {
+  return env.KAKI_AUTH?.trim() === '1';
+}
+
+/**
+ * Whether one parsed mcp.json entry serves this workspace. An entry bound by its `workspaces`
+ * list serves only those ids. An unbound entry follows the deployment mode: the local owner's
+ * workspaces in local mode, and no workspace at all in multi-user mode.
+ */
+function serverAppliesToWorkspace(
+  server: McpServerConfig,
+  workspaceId: string,
+  multiUser: boolean,
+): boolean {
+  if (server.workspaces !== undefined) return server.workspaces.includes(workspaceId);
+  return !multiUser;
+}
+
+/**
+ * Load local `mcp.json` servers for a workspace. The built-in sample workspace never receives
+ * any of them, even when `KAKI_MCP_CONFIG` is explicitly set, so practice visitors can never
+ * reach the operator's private connections.
+ *
+ * Each entry may bind itself with `"workspaces": ["<workspaceId>", ...]`. An entry without a
+ * list applies to the local owner's workspaces in local-owner mode (`KAKI_AUTH` unset or
+ * `local`); in multi-user mode (`KAKI_AUTH=1`) it applies to no workspace, and each unbound
+ * entry is named once with a console warning.
  */
 export async function loadLocalMcpServers(
   workspaceId: string,
   options: McpConfigOptions = {},
 ): Promise<McpServerConfig[]> {
   const env = options.env ?? process.env;
-  const explicitPath = env.KAKI_MCP_CONFIG?.trim();
-  const hasExplicitPath = explicitPath !== undefined && explicitPath !== '';
-
-  if (workspaceId === SAMPLE_WORKSPACE_ID && !hasExplicitPath) {
+  if (workspaceId === SAMPLE_WORKSPACE_ID) {
     return [];
   }
 
+  const explicitPath = env.KAKI_MCP_CONFIG?.trim();
+  const hasExplicitPath = explicitPath !== undefined && explicitPath !== '';
   const repoRoot = options.repoRoot ?? DEFAULT_REPO_ROOT;
   const cwd = options.cwd ?? process.cwd();
   const filePath = hasExplicitPath ? path.resolve(cwd, explicitPath) : path.join(repoRoot, 'mcp.json');
@@ -398,7 +521,19 @@ export async function loadLocalMcpServers(
     throw new McpConfigError(`MCP config at ${filePath} is not valid JSON.`);
   }
 
-  return parseMcpConfigObject(parsed, env);
+  const servers = parseMcpConfigObject(parsed, env);
+  const multiUser = isMultiUserMode(env);
+  const warn = options.warn ?? ((message: string) => console.warn(message));
+  return servers.filter((server) => {
+    if (serverAppliesToWorkspace(server, workspaceId, multiUser)) return true;
+    if (server.workspaces === undefined && multiUser && !unboundServersWarned.has(server.name)) {
+      unboundServersWarned.add(server.name);
+      warn(
+        `kaki mcp: mcp.json server "${server.name}" has no "workspaces" list, so in multi-user mode (KAKI_AUTH=1) it applies to no workspace. Add "workspaces": ["<workspaceId>"] to bind it.`,
+      );
+    }
+    return false;
+  });
 }
 
 /** Convert a workspace's saved HTTP MCP tool settings into a validated HTTP server config. */

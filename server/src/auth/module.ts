@@ -626,6 +626,12 @@ export function createAuth(options: AuthOptions): Auth {
       });
       return;
     }
+    // Reserve both budgets synchronously, before the account lookup or password hashing can
+    // await: a check-then-record race would let arbitrarily many concurrent guesses through
+    // before any failure was counted. The reservation is spent whether the guess turns out
+    // wrong or right; a success releases it again below, without forgiving earlier failures.
+    loginIpAttempts.recordAttempt(ip);
+    loginAccountAttempts.recordAttempt(accountKey);
 
     const user = isValidEmail(rawEmail) ? await store.findUserByEmail(rawEmail) : undefined;
     if (
@@ -635,20 +641,17 @@ export function createAuth(options: AuthOptions): Auth {
     ) {
       const dummyHash = await getDummyPasswordHash();
       await verifyPassword('kaki-wrong-password-placeholder', dummyHash);
-      loginIpAttempts.recordFailure(ip);
-      loginAccountAttempts.recordFailure(accountKey);
       sendJson(response, 401, { error: WRONG_CREDENTIALS_MESSAGE });
       return;
     }
 
     const matched = await verifyPassword(rawPassword, user.passwordHash);
     if (!matched) {
-      loginIpAttempts.recordFailure(ip);
-      loginAccountAttempts.recordFailure(accountKey);
       sendJson(response, 401, { error: WRONG_CREDENTIALS_MESSAGE });
       return;
     }
 
+    loginIpAttempts.release(ip);
     loginAccountAttempts.clear(accountKey);
     await startUserSession(response, user);
     sendJson(response, 200, { user: publicUser(user) });
@@ -876,6 +879,12 @@ export function createAuth(options: AuthOptions): Auth {
           (session.kind === 'user' || session.kind === 'guest')
         ) {
           return { ok: false, message: 'Sign in required' };
+        }
+        // Only someone who belongs to this meeting may follow it: the host, a seat holder, or a
+        // guest whose session was created for this meeting. A signed-in person with no seat here
+        // (a plain `user` principal) must not observe meetings they have nothing to do with.
+        if (principal.kind === 'user') {
+          return { ok: false, message: 'Join this meeting to follow it' };
         }
         return { ok: true, participant, principal, sessionTokenHash };
       }

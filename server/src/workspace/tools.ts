@@ -12,6 +12,7 @@ import {
 } from '../action/tools';
 import type { WikiSettings } from '../action/wiki';
 import type { McpHttpServerSettings } from '../mcp/config';
+import { decodeMcpSecret } from '../mcp/config';
 import { SAMPLE_WORKSPACE_ID } from './constants';
 import { decryptSecret, encryptSecret, parseSecretKey } from './secrets';
 
@@ -176,12 +177,18 @@ export function settingsForRecord(
           ? {}
           : { calendar: stringSetting(record.settings, 'calendar') }),
       };
-    case 'mcp':
+    case 'mcp': {
+      // The secret holds the plain bearer token (older rows), or — when the URL carries its
+      // credentials in the query string — a JSON blob with the full URL and the token together.
+      // The runtime always connects through the full URL, never the redacted display one.
+      const secret = decodeMcpSecret(token);
+      const bearer = secret.token ?? '';
       return {
         name: stringSetting(record.settings, 'name'),
-        url: stringSetting(record.settings, 'url'),
-        ...(token.trim() === '' ? {} : { token: token.trim() }),
+        url: secret.url ?? stringSetting(record.settings, 'url'),
+        ...(bearer === '' ? {} : { token: bearer }),
       };
+    }
   }
 }
 

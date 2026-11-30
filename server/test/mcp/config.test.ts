@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   isBlockedMcpHostOrIp,
   loadLocalMcpServers,
@@ -98,7 +98,7 @@ describe('MCP config parsing and merging', () => {
     ).toThrow(McpConfigError);
   });
 
-  it('loads repo-root mcp.json for real workspaces but ignores it for sample-nanyang-kopi unless KAKI_MCP_CONFIG is set', async () => {
+  it('never gives any mcp.json servers to the sample workspace, even with KAKI_MCP_CONFIG set', async () => {
     const repoRoot = await makeTempDir();
     const configPath = path.join(repoRoot, 'mcp.json');
     await writeFile(
@@ -128,8 +128,78 @@ describe('MCP config parsing and merging', () => {
       repoRoot,
       env: { KAKI_AUTH: 'local', KAKI_MCP_CONFIG: configPath },
     });
-    expect(sampleExplicit).toHaveLength(1);
-    expect(sampleExplicit[0]?.name).toBe('github');
+    expect(sampleExplicit).toEqual([]);
+  });
+
+  it('binds an mcp.json entry with a workspaces list to exactly those workspace ids', async () => {
+    const repoRoot = await makeTempDir();
+    await writeFile(
+      path.join(repoRoot, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          bound: { command: 'node', args: ['bound.js'], workspaces: ['workspace-a'] },
+          other: { url: 'https://mcp.other.example/mcp', workspaces: ['workspace-b'] },
+        },
+      }),
+      'utf8',
+    );
+
+    const forA = await loadLocalMcpServers('workspace-a', { repoRoot, env: {} });
+    expect(forA.map((server) => server.name)).toEqual(['bound']);
+
+    const forB = await loadLocalMcpServers('workspace-b', { repoRoot, env: {} });
+    expect(forB.map((server) => server.name)).toEqual(['other']);
+
+    const forC = await loadLocalMcpServers('workspace-c', { repoRoot, env: {} });
+    expect(forC).toEqual([]);
+  });
+
+  it('applies an unbound entry to the local owner\'s workspaces, and to none in multi-user mode with one warning', async () => {
+    const repoRoot = await makeTempDir();
+    await writeFile(
+      path.join(repoRoot, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          unbound: { command: 'node', args: ['unbound.js'] },
+        },
+      }),
+      'utf8',
+    );
+
+    // Local-owner mode (KAKI_AUTH unset or 'local'): the entry serves the owner's workspaces.
+    const localMode = await loadLocalMcpServers('owner-workspace', {
+      repoRoot,
+      env: { KAKI_AUTH: 'local' },
+    });
+    expect(localMode.map((server) => server.name)).toEqual(['unbound']);
+    const unsetMode = await loadLocalMcpServers('owner-workspace', { repoRoot, env: {} });
+    expect(unsetMode.map((server) => server.name)).toEqual(['unbound']);
+
+    // Multi-user mode: the unbound entry serves no workspace, and its name is warned once.
+    const warn = vi.fn();
+    const multiEnv = { KAKI_AUTH: '1' };
+    const first = await loadLocalMcpServers('stranger-a', { repoRoot, env: multiEnv, warn });
+    expect(first).toEqual([]);
+    const second = await loadLocalMcpServers('stranger-b', { repoRoot, env: multiEnv, warn });
+    expect(second).toEqual([]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('"unbound"'));
+  });
+
+  it('rejects a malformed workspaces field', async () => {
+    const repoRoot = await makeTempDir();
+    await writeFile(
+      path.join(repoRoot, 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          bad: { command: 'node', args: ['x.js'], workspaces: 'workspace-a' },
+        },
+      }),
+      'utf8',
+    );
+    await expect(
+      loadLocalMcpServers('workspace-a', { repoRoot, env: {} }),
+    ).rejects.toThrow(McpConfigError);
   });
 
   it('merges local mcp.json with workspace-stored HTTP MCP settings and lets workspace entry win on name collision', async () => {
@@ -138,8 +208,8 @@ describe('MCP config parsing and merging', () => {
       path.join(repoRoot, 'mcp.json'),
       JSON.stringify({
         mcpServers: {
-          localNotes: { command: 'node', args: ['notes.js'] },
-          linear: { url: 'https://old.linear.example/mcp' },
+          localNotes: { command: 'node', args: ['notes.js'], workspaces: ['workspace-real'] },
+          linear: { url: 'https://old.linear.example/mcp', workspaces: ['workspace-real'] },
         },
       }),
       'utf8',
@@ -164,6 +234,7 @@ describe('MCP config parsing and merging', () => {
         name: 'localNotes',
         command: 'node',
         args: ['notes.js'],
+        workspaces: ['workspace-real'],
       },
       {
         kind: 'http',
