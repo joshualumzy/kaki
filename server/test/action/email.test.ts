@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ActionKind, KakiEvent, Task } from '@kaki/shared';
 import {
   createEmailModule,
+  taskMessageId,
   type EmailModuleOptions,
   type EmailSettings,
   type SendMail,
@@ -224,7 +225,13 @@ describe('email action module', () => {
       text:
         'The oven trips the fuse after ten minutes.\n\n' +
         'Posted by Kaki for Ada, approved in Lunch service readiness.',
-      messageId: `<kaki-${task.id.replace(/[^a-zA-Z0-9._-]/g, '')}@kaki.local>`,
+      messageId: taskMessageId(task.id, {
+        target: 'supplier@example.com',
+        subject: 'Fix the oven',
+        body:
+          'The oven trips the fuse after ten minutes.\n\n' +
+          'Posted by Kaki for Ada, approved in Lunch service readiness.',
+      }),
     });
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -489,7 +496,7 @@ describe('email action module', () => {
     expect(systemPrompt).not.toContain('always provide a sensible address at @example.com');
   });
 
-  it('keeps a deterministic per-task messageId across retries', async () => {
+  it('keeps a deterministic per-task messageId across blind retries of the same draft', async () => {
     const seenIds: string[] = [];
     const sendMail = vi.fn<SendMail>(async (msg) => {
       seenIds.push(msg.messageId);
@@ -505,8 +512,36 @@ describe('email action module', () => {
     tasks.transition(failed.id, 'RUNNING');
     await waitForStatus(tasks, ready.id, 'COMPLETED');
 
-    const expectedId = `<kaki-${task.id.replace(/[^a-zA-Z0-9._-]/g, '')}@kaki.local>`;
-    expect(seenIds).toEqual([expectedId, expectedId]);
+    expect(seenIds).toHaveLength(2);
+    expect(seenIds[0]).toBe(seenIds[1]);
+    expect(seenIds[0]).toMatch(/^<kaki-[A-Za-z0-9._-]+-[0-9a-f]{8}@kaki\.local>$/);
+  });
+
+  it('gives an edited draft a fresh message-id so the corrected email is really sent', async () => {
+    const seenIds: string[] = [];
+    const sendMail = vi.fn<SendMail>(async (msg) => {
+      seenIds.push(msg.messageId);
+      if (seenIds.length === 1) throw new Error('connect ECONNREFUSED 127.0.0.1:1025');
+      return {};
+    });
+    const tasks = setup({ llm: createFakeLlm(() => draftReply), email: settings, sendMail, fetchImpl: okFetch() });
+    const task = startTask(tasks);
+    const ready = await claim(tasks, task);
+    if (ready.draft === undefined) throw new Error('Expected a draft');
+
+    tasks.transition(ready.id, 'RUNNING');
+    const failed = await waitForStatus(tasks, ready.id, 'FAILED');
+
+    // The assignee edits the draft on the FAILED card, then presses Retry.
+    tasks.transition(failed.id, 'RUNNING', {
+      draft: { ...ready.draft, subject: 'Fix the oven today', body: 'The oven trips the fuse after five minutes.' },
+    });
+    await waitForStatus(tasks, ready.id, 'COMPLETED');
+
+    expect(sendMail).toHaveBeenCalledTimes(2);
+    expect(seenIds).toHaveLength(2);
+    expect(seenIds[1]).not.toBe(seenIds[0]);
+    expect(seenIds[1]).toMatch(/^<kaki-[A-Za-z0-9._-]+-[0-9a-f]{8}@kaki\.local>$/);
   });
 
   it('checks Mailpit before SMTP send and skips sending a duplicate on retry after an ambiguous timeout', async () => {
@@ -557,7 +592,13 @@ describe('email action module', () => {
       expect(completed.artifactUrl).toBe('https://mail.example/view/delivered-once-99');
       expect(smtpConnections).toBe(1);
 
-      const expectedQuery = `http://mailpit.test/api/v1/search?query=message-id:kaki-${task.id.replace(/[^a-zA-Z0-9._-]/g, '')}@kaki.local`;
+      const expectedQuery = `http://mailpit.test/api/v1/search?query=message-id:${taskMessageId(task.id, {
+        target: 'supplier@example.com',
+        subject: 'Fix the oven',
+        body:
+          'The oven trips the fuse after ten minutes.\n\n' +
+          'Posted by Kaki for Ada, approved in Lunch service readiness.',
+      }).slice(1, -1)}`;
       expect(searchUrls).toEqual([expectedQuery, expectedQuery]);
     } finally {
       for (const socket of openSockets) socket.destroy();

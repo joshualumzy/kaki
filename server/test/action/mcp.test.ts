@@ -10,7 +10,7 @@ import type { Hub } from '../../src/core/hub';
 import type { KakiContext } from '../../src/core/modules';
 import { createFakeMcpRuntime, createMcpRuntime, type FakeMcpRuntime } from '../../src/mcp';
 import { createTaskStore, type TaskStore } from '../../src/meeting/tasks';
-import { createFakeLlm } from '../../src/services/llm';
+import { createFakeLlm, LlmError } from '../../src/services/llm';
 import { testScenario } from '../fixtures/scenario';
 import { settle, waitFor } from '../helpers';
 
@@ -219,6 +219,111 @@ describe('MCP action module', () => {
     const failed = await waitForStatus(tasks, task.id, 'FAILED');
     expect(failed.error).toContain('4:30 PM');
     expect(failed.error).toContain('invented@vendor.example');
+    expect(mcp.calls).toHaveLength(0);
+  });
+
+  it('rejects invented numbers, dates and 24h times in MCP arguments, including nested values', async () => {
+    const { tasks, mcp } = setupMcpModule({
+      reply: () =>
+        JSON.stringify({
+          summary: 'Record the catering order',
+          arguments: {
+            title: 'Record the catering order',
+            details: { budget: 99999, due: '2035-12-31', slot: '14:00' },
+          },
+        }),
+    });
+
+    const task = tasks.suggest({
+      title: 'Record the catering order',
+      context: 'The catering order needs recording.',
+      suggestedAssignee: 'chef',
+    });
+    tasks.setActionFit(task.id, {
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      reason: 'Issue.',
+    });
+    tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    tasks.handleCommand({ type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' }, roleAudience('chef'));
+
+    const failed = await waitForStatus(tasks, task.id, 'FAILED');
+    expect(failed.error).toContain('99999');
+    expect(failed.error).toContain('2035-12-31');
+    expect(failed.error).toContain('14:00');
+    expect(mcp.calls).toHaveLength(0);
+  });
+
+  it('accepts numbers, dates and 24h times that appear in the grounding source', async () => {
+    const { hub, tasks, mcp } = setupMcpModule({
+      reply: () =>
+        JSON.stringify({
+          summary: 'Record the catering budget',
+          arguments: {
+            title: 'Record the catering budget of 4,200',
+            details: { budget: 4200, due: '2035-12-31', slot: '14:00' },
+          },
+        }),
+    });
+
+    hub.publish({
+      type: 'TRANSCRIPT_CHUNK',
+      audience: { kind: 'all' },
+      payload: {
+        speaker: 'Ada',
+        text: 'The catering budget is 4,200. The tasting is on 2035-12-31 at 14:00.',
+        timestamp: '2026-11-30T07:00:00.000Z',
+      },
+    });
+
+    const task = tasks.suggest({
+      title: 'Record the catering budget',
+      context: 'The catering budget needs recording.',
+      suggestedAssignee: 'chef',
+    });
+    tasks.setActionFit(task.id, {
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      reason: 'Issue.',
+    });
+    tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    tasks.handleCommand({ type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' }, roleAudience('chef'));
+
+    const drafted = await waitForStatus(tasks, task.id, 'DRAFT_READY');
+    expect(drafted.draft).toBeDefined();
+    expect(mcp.calls).toHaveLength(0);
+  });
+
+  it('keeps the provider key out of the card failure when the provider rejects the draft', async () => {
+    const key = 'sk-fake-provider-key-123';
+    const { tasks, mcp } = setupMcpModule({
+      reply: () => {
+        throw new LlmError(`LLM request failed with HTTP 401: Invalid API key ${key}`);
+      },
+    });
+
+    const task = tasks.suggest({
+      title: 'Fix oven',
+      context: 'The oven trips the fuse.',
+      suggestedAssignee: 'chef',
+    });
+    tasks.setActionFit(task.id, {
+      status: 'ready',
+      kind: 'mcp_tool',
+      mcpServer: 'linear',
+      mcpTool: 'create_issue',
+      reason: 'Issue.',
+    });
+    tasks.transition(task.id, 'DISPATCHED', { assignee: 'chef' });
+    tasks.handleCommand({ type: 'CLAIM_TASK', taskId: task.id, mode: 'ACTION_AGENT' }, roleAudience('chef'));
+
+    const failed = await waitForStatus(tasks, task.id, 'FAILED');
+    expect(failed.error).toContain('HTTP 401');
+    expect(failed.error).not.toContain(key);
     expect(mcp.calls).toHaveLength(0);
   });
 

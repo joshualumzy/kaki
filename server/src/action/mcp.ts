@@ -13,8 +13,10 @@ import { draftString, parseDraftObject } from './draft';
 import {
   acceptedDecisionBlock,
   draftSourceText,
+  groundableValues,
   memorySourceBlock,
   unsupportedDraftDetails,
+  unsupportedGroundedValues,
 } from './draftGrounding';
 import {
   ActionError,
@@ -104,6 +106,17 @@ function unsupportedEmailAddresses(values: readonly string[], allowedSource: str
     }
   }
   return [...new Set(problems)];
+}
+
+/**
+ * The AI provider's failure in words safe for the task card: never the raw upstream body, which
+ * could carry credentials or response dumps. The redacted detail stays in the server log only.
+ */
+function safeProviderFailure(error: unknown): string {
+  const status = /HTTP (\d{3})/.exec(errorMessage(error))?.[1];
+  return status === undefined
+    ? 'The AI provider could not be reached.'
+    : `The AI provider rejected the request (HTTP ${status}).`;
 }
 
 function transcriptSourceBlock(transcript: readonly ActionTranscriptLine[]): string {
@@ -214,7 +227,7 @@ export function createMcpActionModule({
       try {
         reply = await llm.complete(messages, { json: true, signal });
       } catch (error) {
-        throw new ActionError(`Could not draft the MCP tool call: ${errorMessage(error)}`);
+        throw new ActionError(`Could not draft the MCP tool call. ${safeProviderFailure(error)} Press Retry.`);
       }
 
       const parsed = parseMcpDraft(reply);
@@ -235,6 +248,7 @@ export function createMcpActionModule({
       const stringValues = [parsed.summary, ...collectStringValues(parsed.arguments)];
       const unsupported = [
         ...stringValues.flatMap((value) => unsupportedDraftDetails(value, groundedSource)),
+        ...unsupportedGroundedValues([parsed.summary, ...groundableValues(parsed.arguments)], groundedSource),
         ...unsupportedEmailAddresses(stringValues, `${groundedSource}\n${schemaText}`),
       ];
       const uniqueUnsupported = [...new Set(unsupported)];
