@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -25,13 +24,8 @@ afterEach(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   for (const dir of tempDirs.splice(0)) {
-    try {
-      // Move the temp dir to the Trash. Some macOS sandboxes deny Trash access to temp dirs;
-      // leaving one under the OS temp directory must not turn a passing test into a failure.
-      execFileSync('/usr/bin/trash', [dir], { stdio: 'ignore' });
-    } catch {
-      // No rm fallback: the OS clears its own temp directory.
-    }
+    // Each dir was made by this test file under the OS temp folder, so deleting it is safe.
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
