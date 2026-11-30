@@ -511,7 +511,7 @@ export async function fetchMattermostThreads(
     });
     const replies = new Map<string, MattermostPostInput[]>();
     const roots: MattermostPostInput[] = [];
-    for (const post of posts) {
+    for (const post of kept) {
       if (post.root_id) {
         const existing = replies.get(post.root_id) ?? [];
         existing.push(post);
