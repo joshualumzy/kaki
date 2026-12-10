@@ -5,6 +5,7 @@ import { createPostgresAuthStore } from '../../src/auth/postgres';
 import { ensureAuthSchema } from '../../src/auth/schema';
 import type { AuthStore } from '../../src/auth/store';
 import { createPostgresMeetingStore, type MeetingStore } from '../../src/meeting/registry';
+import { createPostgresTaskCalendarEventStore } from '../../src/meeting/taskCalendarEvents';
 import { SAMPLE_WORKSPACE_ID } from '../../src/workspace/constants';
 import { createPostgresWorkspaceToolStore, type WorkspaceToolStore } from '../../src/workspace/tools';
 import { createPostgresTestSchema, type PostgresTestSchema } from '../postgresTestSchema';
@@ -42,9 +43,6 @@ describe.skipIf(connectionString === undefined)('postgres account data deletion'
     await postgres.pool.query('create table if not exists meeting_state (id text primary key)');
     await postgres.pool.query(
       "create table if not exists knowledge_chunks (workspace_id text not null, source text not null default '', ref text not null default '')",
-    );
-    await postgres.pool.query(
-      'create table if not exists task_calendar_events (task_id text primary key, meeting_id text, workspace_id text not null)',
     );
     store = createPostgresAuthStore(postgres.pool);
     meetings = createPostgresMeetingStore(postgres.pool);
@@ -333,10 +331,25 @@ describe.skipIf(connectionString === undefined)('postgres account data deletion'
     });
     for (const meeting of [adaPractice, benPractice]) {
       await meetings.markEnded!(meeting.id, new Date().toISOString());
-      await postgres.pool.query(
-        'insert into task_calendar_events (task_id, meeting_id, workspace_id) values ($1, $2, $3)',
-        [`task-${meeting.id}`, meeting.id, SAMPLE_WORKSPACE_ID],
-      );
+      // Saved through the production store so the row matches the real task_calendar_events schema,
+      // which ensureAuthSchema created (its uid, title and schedule columns are required).
+      await createPostgresTaskCalendarEventStore(postgres.pool).save({
+        taskId: `task-${meeting.id}`,
+        meetingId: meeting.id,
+        workspaceId: SAMPLE_WORKSPACE_ID,
+        uid: `kaki-task-${meeting.id}@kaki.local`,
+        sequence: 0,
+        fileId: `task-${meeting.id}`,
+        state: 'synced',
+        error: null,
+        syncedAt: new Date().toISOString(),
+        title: 'Confirm the catering order',
+        description: '',
+        start: '2026-12-11T09:00',
+        durationMinutes: 15,
+        binding: { caldavUrl: 'http://radicale.test/calendar/', viewBaseUrl: 'http://radicale.test/' },
+        secret: null,
+      });
       await chunk(SAMPLE_WORKSPACE_ID, `meeting:${meeting.id}`, 'meeting');
     }
 

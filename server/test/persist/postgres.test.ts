@@ -188,10 +188,23 @@ describe.skipIf(connectionString === undefined)('postgres meeting persistence th
       const second = createMeetingPersistence({ store, saved: await store.load(), log: () => undefined });
       app = await startApp(second);
       const restored = await app.registry.get(row.id);
-      expect(restored?.session.phase()).toBe('lobby');
+      // An ended team meeting comes back under minutes review after a restart, keeping the draft
+      // the owner edited after END as the next meeting's setup (see meeting/session.test.ts).
+      expect(restored?.session.phase()).toBe('ended');
+      expect(restored?.session.reviewingEndedTeamMeeting()).toBe(true);
       expect(restored?.session.draft().title).toBe('Meeting B');
       const state = (await (await request('/api/meeting/state')).json()) as { started: boolean };
       expect(state.started).toBe(false);
+      // Pressing New meeting consumes the review: the next meeting opens as a lobby from the kept
+      // draft, and the row persisted after the restart says the same.
+      restored?.session.reset();
+      second.scheduleSave();
+      await second.flush();
+      expect(restored?.session.phase()).toBe('lobby');
+      expect(restored?.session.draft().title).toBe('Meeting B');
+      const consumed = await store.load();
+      expect(consumed?.phase).toBe('lobby');
+      expect(consumed?.draft.title).toBe('Meeting B');
     } finally {
       if (app !== undefined) await app.close();
       await postgres.dispose();
