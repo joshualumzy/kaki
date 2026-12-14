@@ -131,6 +131,11 @@ export interface MeetingMinutes {
   title: string;
   date: string;
   minutes: string | null;
+  /**
+   * The server's plain sentence when Kaki could not save these minutes; null while they are still
+   * being prepared. The page must stop waiting once this is set.
+   */
+  minutesError?: string | null;
   todos: ArchivedTodo[];
   canEdit: boolean;
   /** Whether the viewer may publish these minutes to a connected workspace wiki. */
@@ -817,6 +822,7 @@ export async function getMeetingMinutes(
     title: body.title,
     date: typeof body.date === 'string' ? body.date : '',
     minutes: typeof body.minutes === 'string' ? body.minutes : null,
+    minutesError: typeof body.minutesError === 'string' ? body.minutesError : null,
     todos: Array.isArray(body.todos)
       ? body.todos.flatMap((entry) => {
           const todo = archivedTodoFrom(entry);

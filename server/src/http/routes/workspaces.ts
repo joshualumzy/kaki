@@ -624,6 +624,7 @@ export async function handleWorkspaces(call: RouteCall): Promise<void> {
         title: meeting.title,
         date: meeting.endedAt ?? meeting.createdAt,
         minutes: meeting.minutes?.minutes ?? null,
+        minutesError: meeting.minutesError ?? null,
         todos: meeting.minutes?.todos ?? [],
         canEdit,
         canPublish,

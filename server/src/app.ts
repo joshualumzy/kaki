@@ -52,6 +52,7 @@ import {
 } from './account/deleteAccountData';
 import { createMeetingInstance, type MeetingInstance } from './meeting/instance';
 import { createMeetingCalendarSync } from './meeting/calendarEvent';
+import { saveMinutesArchive } from './meeting/minutesArchive';
 import {
   createMemoryTaskCalendarEventStore,
   createTaskCalendarLifecycle,
@@ -622,7 +623,7 @@ export async function createApp({
       },
       serializeLifecycle: (task) => registry.serialize(row.id, task),
       onMinutes: async (archive) => {
-        await meetings.saveMinutes?.(row.id, archive);
+        await saveMinutesArchive(meetings, row.id, archive);
       },
       onMinutesPublish: async (publish) => {
         await meetings.saveMinutesPublish?.(row.id, publish);
@@ -675,7 +676,7 @@ export async function createApp({
               await meetings.markEnded?.(id, endedAt);
             },
             onMinutes: async (archive) => {
-              await meetings.saveMinutes?.(id, archive);
+              await saveMinutesArchive(meetings, id, archive);
             },
           }),
     });

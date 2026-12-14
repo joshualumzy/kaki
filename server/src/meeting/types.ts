@@ -53,6 +53,11 @@ export interface MeetingRow {
   endedAt: string | null;
   /** Kaki's own copy of the minutes, once the meeting has ended and they were written. */
   minutes?: MeetingMinutesArchive | null;
+  /**
+   * The safe sentence shown in history when Kaki's own copy of the minutes could not be written;
+   * the real failure detail stays in the server logs.
+   */
+  minutesError?: string | null;
   /** How far the minutes got towards the wiki; absent until the minutes card is drafted. */
   minutesPublish?: MeetingMinutesPublish | null;
 }

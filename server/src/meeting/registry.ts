@@ -119,6 +119,11 @@ export interface MeetingStore {
   }): Promise<void>;
   /** Keep Kaki's own copy of the minutes and to-dos with the meeting row. */
   saveMinutes?(id: string, archive: { minutes: string; todos: ArchivedMeetingTodo[] }): Promise<void>;
+  /**
+   * Record that Kaki's own copy of the minutes could not be written, so history can say so plainly
+   * instead of waiting for them. `message` is the safe sentence shown in the browser.
+   */
+  markMinutesSaveFailed?(id: string, message: string): Promise<void>;
   /** Keep how far the archived minutes got towards the team wiki, so history survives a reload. */
   saveMinutesPublish?(id: string, publish: MeetingMinutesPublish): Promise<void>;
   /** Tick one archived to-do done or not; returns the updated list, or undefined when there is no archive. */
@@ -1016,6 +1021,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
     minutes_text?: string | null;
     minutes_todos?: ArchivedMeetingTodo[] | null;
     minutes_archived_at?: Date | string | null;
+    minutes_error?: string | null;
     minutes_publish_status?: string | null;
     minutes_publish_url?: string | null;
     minutes_publish_error?: string | null;
@@ -1045,6 +1051,9 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
                 : new Date(record.minutes_archived_at).toISOString(),
           } satisfies MeetingMinutesArchive,
         }),
+    ...(record.minutes_error === null || record.minutes_error === undefined
+      ? {}
+      : { minutesError: record.minutes_error }),
     ...(record.minutes_publish_status === null ||
     record.minutes_publish_status === undefined ||
     !isMinutesPublishStatus(record.minutes_publish_status)
@@ -1125,6 +1134,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb)
            returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                      minutes_text, minutes_todos, minutes_archived_at,
+                     minutes_error,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error`,
           [
             id ?? newMeetingId(),
@@ -1153,6 +1163,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
       const result = await pool.query(
         `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
+                     minutes_error,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where id = $1`,
         [id],
@@ -1186,6 +1197,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
         }
          returning id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                    minutes_text, minutes_todos, minutes_archived_at,
+                     minutes_error,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error`,
         values,
       );
@@ -1272,9 +1284,17 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
       await ensureMeetingsSchema(pool);
       await pool.query(
         `update meetings
-            set minutes_text = $2, minutes_todos = $3::jsonb, minutes_archived_at = now()
+            set minutes_text = $2, minutes_todos = $3::jsonb, minutes_archived_at = now(),
+                minutes_error = null
           where id = $1`,
         [id, archive.minutes, JSON.stringify(archive.todos)],
+      );
+    },
+    async markMinutesSaveFailed(id, message) {
+      await ensureMeetingsSchema(pool);
+      await pool.query(
+        'update meetings set minutes_error = $2 where id = $1 and minutes_text is null',
+        [id, message],
       );
     },
     async saveMinutesPublish(id, publish) {
@@ -1317,6 +1337,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
       const result = await pool.query(
         `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
+                     minutes_error,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where workspace_id = $1 order by created_at desc`,
         [workspaceId],
@@ -1328,6 +1349,7 @@ export function createPostgresMeetingStore(pool: Pool): MeetingStore {
       const result = await pool.query(
         `select id, workspace_id, owner_user_id, title, kind, status, scheduled_for, time_zone, agenda, pace, created_at, ended_at,
                   minutes_text, minutes_todos, minutes_archived_at,
+                     minutes_error,
                      minutes_publish_status, minutes_publish_url, minutes_publish_error
            from meetings where owner_user_id = $1 order by created_at asc`,
         [ownerUserId],
@@ -1551,8 +1573,14 @@ export function createMemoryMeetingStore(): MeetingStore & { rows: Map<string, M
       if (meeting === undefined) return;
       rows.set(id, {
         ...meeting,
+        minutesError: null,
         minutes: { minutes: archive.minutes, todos: archive.todos.map((todo) => ({ ...todo })), archivedAt: new Date().toISOString() },
       });
+    },
+    async markMinutesSaveFailed(id, message) {
+      const meeting = rows.get(id);
+      if (meeting === undefined || meeting.minutes != null) return;
+      rows.set(id, { ...meeting, minutesError: message });
     },
     async saveMinutesPublish(id, publish) {
       const meeting = rows.get(id);

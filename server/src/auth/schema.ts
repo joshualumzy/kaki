@@ -259,6 +259,9 @@ async function migrateMeetingsSchema(pool: Pool): Promise<void> {
     await client.query('alter table meetings add column if not exists minutes_text text');
     await client.query('alter table meetings add column if not exists minutes_todos jsonb');
     await client.query('alter table meetings add column if not exists minutes_archived_at timestamptz');
+    // The safe sentence shown in history when the minutes could not be written; the detail is only
+    // in the server logs.
+    await client.query('alter table meetings add column if not exists minutes_error text');
     // How far the archived minutes got towards the team wiki, so the history page can offer
     // approval and then show the live page after a reload.
     await client.query('alter table meetings add column if not exists minutes_publish_status text');

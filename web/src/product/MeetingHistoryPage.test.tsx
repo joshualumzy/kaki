@@ -192,6 +192,31 @@ describe('MeetingHistoryPage', () => {
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
   });
 
+  it('shows a plain failure and stops waiting when the minutes could not be saved', async () => {
+    const fetchMock = installFetch({
+      'GET /api/workspaces': () => reply(workspaces),
+      'GET /api/workspaces/ws-1': () => reply(workspace),
+      'GET /api/workspaces/ws-1/meetings/mtg-1/minutes': () =>
+        reply({
+          id: 'mtg-1',
+          title: 'Weekly planning',
+          date: '2026-11-20T10:00:00.000Z',
+          minutes: null,
+          todos: [],
+          canEdit: true,
+          minutesError: 'Kaki could not save these minutes. The reason is in the Kaki server logs.',
+        }),
+    });
+    renderPage();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('could not save');
+    expect(screen.queryByText(/still being prepared/)).toBeNull();
+    // The page must not keep asking the server for minutes that will never arrive.
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('lets the owner approve and publish the minutes, then shows the published link', async () => {
     const publishes: string[] = [];
     installFetch({

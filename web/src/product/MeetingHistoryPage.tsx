@@ -96,10 +96,18 @@ export function MeetingHistoryPage() {
   }, [id, meetingId, signedIn]);
 
   // Kaki keeps its copy of the minutes a moment after the meeting ends. A page opened in that
-  // window would otherwise keep saying "still being prepared" until someone reloaded by hand.
+  // window would otherwise keep saying "still being prepared" until someone reloaded by hand. A
+  // recorded save failure is terminal: no amount of reloading brings the minutes back.
   useEffect(() => {
     if (!signedIn) return undefined;
-    if (minutes === null || minutes.minutes !== null || minutesAttempts >= 15) return;
+    if (
+      minutes === null ||
+      minutes.minutes !== null ||
+      minutes.minutesError !== null ||
+      minutesAttempts >= 15
+    ) {
+      return undefined;
+    }
     const timer = window.setTimeout(() => {
       getMeetingMinutes(id, meetingId)
         .then((next) => {
@@ -284,9 +292,15 @@ export function MeetingHistoryPage() {
                       : 'No tool is connected here, so this is Kaki’s own copy. Copy or download the minutes.'}
                 </p>
                 {minutes.minutes === null ? (
-                  <p className="product-hint" role="status">
-                    The minutes are still being prepared. Reload in a moment.
-                  </p>
+                  minutes.minutesError ? (
+                    <p className="product-error" role="alert">
+                      <ErrorText text={minutes.minutesError} />
+                    </p>
+                  ) : (
+                    <p className="product-hint" role="status">
+                      The minutes are still being prepared. Reload in a moment.
+                    </p>
+                  )
                 ) : (
                   <>
                     <div className="product-actions">
